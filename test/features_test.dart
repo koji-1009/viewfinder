@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:viewfinder/src/internal/dismissible.dart';
@@ -10,6 +10,7 @@ import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
 import 'package:viewfinder/viewfinder.dart';
 
+import 'app_support.dart';
 import 'image_support.dart';
 
 /// A page child whose State carries a mutable marker, for keep-alive
@@ -42,8 +43,8 @@ void main() {
     var longPressed = 0;
     Offset? startAt;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: ViewfinderImage(
             image: memoryImage(),
             onLongPress: () => longPressed++,
@@ -65,8 +66,8 @@ void main() {
   ) async {
     TapUpDetails? details;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: ViewfinderImage(
             image: memoryImage(),
             onSecondaryTapUp: (d) => details = d,
@@ -94,8 +95,8 @@ void main() {
     final pressed = <int>[];
     final controller = ViewfinderController(initialIndex: 1);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder.images(
             [memoryImage('a'), memoryImage('b'), memoryImage('c')],
             controller: controller,
@@ -122,8 +123,8 @@ void main() {
   ) async {
     final events = <(int, ViewfinderScaleState)>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -173,8 +174,8 @@ void main() {
   ) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 3,
             controller: controller,
@@ -197,8 +198,8 @@ void main() {
       'and announcePageChanges=false silences it', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 3,
             controller: controller,
@@ -214,8 +215,8 @@ void main() {
     expect(tester.takeAnnouncements().last.message, '写真 3 / 3');
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 3,
             announcePageChanges: false,
@@ -256,8 +257,8 @@ void main() {
 
     final chrome = ViewfinderChromeController(autoHideAfter: null);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 1,
             immersiveSystemUi: true,
@@ -294,8 +295,8 @@ void main() {
     Future<ViewfinderController> pump({required bool keepAlive}) async {
       final controller = ViewfinderController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
@@ -355,8 +356,8 @@ void main() {
   ) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -390,8 +391,8 @@ void main() {
     final controller = ViewfinderController();
     final scaleEvents = <ViewfinderScaleState>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -421,8 +422,8 @@ void main() {
       'momentum turns exactly one page', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -461,8 +462,8 @@ void main() {
       'momentum tail pages again without a pause', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -497,8 +498,8 @@ void main() {
       'the visual order', (tester) async {
     final controller = ViewfinderController(initialIndex: 1);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -540,8 +541,8 @@ void main() {
     final scaleEvents = <ViewfinderScaleState>[];
     Widget host(Size size) => MediaQuery(
       data: MediaQueryData(size: size),
-      child: MaterialApp(
-        home: Scaffold(
+      child: TestApp(
+        home: TestScaffold(
           body: Center(
             child: SizedBox.fromSize(
               size: size,
@@ -577,8 +578,8 @@ void main() {
       'the page instead of double-tap-drag zooming', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -611,8 +612,8 @@ void main() {
       'instead of double-tap-drag zooming', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -649,8 +650,8 @@ void main() {
   testWidgets('decodeSizeMultiplier wraps the page provider in a '
       'ResizeImage targeting viewport × multiplier', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 1,
             decodeSizeMultiplier: 2.0,
@@ -682,8 +683,8 @@ void main() {
     var dismissed = 0;
     final controller = ViewfinderController(initialIndex: 1);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -730,8 +731,8 @@ void main() {
       'of content', (tester) async {
     var dismissed = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -782,8 +783,8 @@ void main() {
       'crossing in each direction', (tester) async {
     final crossings = <bool>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 1,
             dismiss: ViewfinderDismiss(
@@ -825,8 +826,8 @@ void main() {
     final log = <int>[];
     final controller = ViewfinderController(initialIndex: 2);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -871,8 +872,8 @@ void main() {
   testWidgets('loop: arrow keys wrap around the ends', (tester) async {
     final controller = ViewfinderController(initialIndex: 2);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 3,
             loop: true,
@@ -899,8 +900,8 @@ void main() {
     final log = <int>[];
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 4,
             loop: true,
@@ -926,8 +927,8 @@ void main() {
   ) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 1,
             loop: true,
@@ -951,8 +952,8 @@ void main() {
   ) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -982,12 +983,12 @@ void main() {
   ) async {
     final image = memoryImage('hero-shuttle');
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Builder(
             builder: (context) => GestureDetector(
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                TestPageRoute<void>(
                   builder: (_) => Viewfinder.single(
                     image: image,
                     hero: const ViewfinderHero('shuttle-test'),
@@ -1027,12 +1028,12 @@ void main() {
   ) async {
     final image = memoryImage('cross-fit');
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Builder(
             builder: (context) => GestureDetector(
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                TestPageRoute<void>(
                   builder: (_) => Viewfinder.single(
                     image: image,
                     hero: const ViewfinderHero(
@@ -1078,7 +1079,7 @@ void main() {
   ) async {
     Future<Rect> pump({required bool safeArea}) async {
       await tester.pumpWidget(
-        MaterialApp(
+        TestApp(
           home: MediaQuery(
             data: const MediaQueryData(
               size: Size(800, 600),
@@ -1114,10 +1115,10 @@ void main() {
   ) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
+      TestApp(
         home: MediaQuery(
           data: const MediaQueryData(disableAnimations: true),
-          child: Scaffold(
+          child: TestScaffold(
             body: ViewfinderImage(
               image: memoryImage(),
               controller: controller,
@@ -1146,8 +1147,8 @@ void main() {
       'that page only', (tester) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: ViewfinderImage(
             image: memoryImage(),
             controller: controller,
@@ -1182,8 +1183,8 @@ void main() {
   testWidgets('Viewfinder: per-item doubleTapScales override reaches the '
       'page', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 1,
             doubleTapScales: const [1.0, 3.0],
@@ -1212,9 +1213,9 @@ void main() {
   ) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
+      TestApp(
         restorationScopeId: 'app',
-        home: Scaffold(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 3,
             controller: controller,
@@ -1248,12 +1249,12 @@ void main() {
   ) async {
     final image = memoryImage('pop-fit');
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Builder(
             builder: (context) => GestureDetector(
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                TestPageRoute<void>(
                   builder: (_) => Viewfinder.single(
                     image: image,
                     hero: const ViewfinderHero(
@@ -1301,8 +1302,8 @@ void main() {
     var image = memoryImage('swap-a');
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -1339,8 +1340,8 @@ void main() {
     var loop = false;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -1380,8 +1381,8 @@ void main() {
     var maxScale = 8.0;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -1411,8 +1412,8 @@ void main() {
       var image = memoryImage('gapless-a');
       late StateSetter rebuild;
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: StatefulBuilder(
               builder: (context, setState) {
                 rebuild = setState;
@@ -1447,8 +1448,8 @@ void main() {
       'padding', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 30,
             controller: controller,
@@ -1474,8 +1475,8 @@ void main() {
 
   testWidgets('Viewfinder.filterQuality reaches every page', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 1,
             filterQuality: FilterQuality.high,
@@ -1492,8 +1493,8 @@ void main() {
   testWidgets('reverse: true mirrors the thumbnail strip to match the '
       'pager', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 3,
             reverse: true,
@@ -1532,8 +1533,8 @@ void main() {
   testWidgets('RTL mirrors the dots and the thumbnail strip to match the '
       'pager', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Directionality(
             textDirection: TextDirection.rtl,
             child: Viewfinder(
@@ -1561,8 +1562,8 @@ void main() {
   testWidgets('RTL + reverse: true composes the overlays back to LTR '
       'order', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Directionality(
             textDirection: TextDirection.rtl,
             child: Viewfinder(
@@ -1593,7 +1594,7 @@ void main() {
     const safeBottom = 48.0;
     const overlayKey = Key('chrome-bottom-bar');
     await tester.pumpWidget(
-      MaterialApp(
+      TestApp(
         home: MediaQuery(
           data: const MediaQueryData(
             size: Size(800, 600),
@@ -1629,8 +1630,8 @@ void main() {
     final contained = ViewfinderImageController();
     final covered = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Column(
             children: [
               SizedBox(
@@ -1672,14 +1673,14 @@ void main() {
   testWidgets('back navigation unblocks after a zoom reset even when the '
       'swipe lock did not flip', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Builder(
             builder: (context) => Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
+              child: GestureDetector(
+                onTap: () => Navigator.of(context).push(
+                  TestPageRoute<void>(
+                    builder: (_) => TestScaffold(
                       body: Viewfinder(
                         itemCount: 3,
                         itemBuilder: (_, _) =>
@@ -1729,8 +1730,8 @@ void main() {
       'preserving scale', (tester) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -1759,8 +1760,8 @@ void main() {
       'wobble', (tester) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -1788,8 +1789,8 @@ void main() {
   testWidgets('a held arrow key flips page after page', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -1821,8 +1822,8 @@ void main() {
       'same-target flight', (tester) async {
     final controller = ViewfinderController(initialIndex: 3);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -1858,8 +1859,8 @@ void main() {
     var behavior = ViewfinderMouseWheelBehavior.zoom;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -1900,8 +1901,8 @@ void main() {
     var collapsed = true;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -1937,8 +1938,8 @@ void main() {
       'the landing', (tester) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -1964,8 +1965,8 @@ void main() {
   testWidgets('jumpToScale sets the scale instantly', (tester) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -1992,8 +1993,8 @@ void main() {
       'target matrix', (tester) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2023,8 +2024,8 @@ void main() {
   ) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2056,8 +2057,8 @@ void main() {
     final events = <ViewfinderScaleState>[];
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2102,8 +2103,8 @@ void main() {
     var scaleStarts = 0;
     var taps = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2144,8 +2145,8 @@ void main() {
     final events = <ViewfinderScaleState>[];
     var dismissed = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2195,14 +2196,14 @@ void main() {
     var enabled = true;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
+      TestApp(
         home: StatefulBuilder(
           builder: (context, setState) {
             rebuild = setState;
             return ViewfinderDismissible(
               config: ViewfinderDismiss(onDismiss: () {}),
               enabled: enabled,
-              child: const ColoredBox(color: Colors.black),
+              child: const ColoredBox(color: Color(0xFF000000)),
             );
           },
         ),
@@ -2236,8 +2237,8 @@ void main() {
     final pressed = <int>[];
     final controller = ViewfinderController(initialIndex: 1);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder.images(
             [memoryImage('a'), memoryImage('b'), memoryImage('c')],
             controller: controller,
@@ -2262,8 +2263,8 @@ void main() {
     final tapped = <int>[];
     final controller = ViewfinderController(initialIndex: 1);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder.images(
             [memoryImage('a'), memoryImage('b'), memoryImage('c')],
             controller: controller,
@@ -2387,8 +2388,8 @@ void main() {
         'view on first render (reverse: $reverse)', (tester) async {
       final controller = ViewfinderController(initialIndex: 29);
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
@@ -2450,7 +2451,7 @@ void main() {
         ),
       };
       await tester.pumpWidget(
-        MaterialApp(
+        TestApp(
           home: MediaQuery(
             data: const MediaQueryData(size: Size(800, 600)),
             child: Viewfinder(
@@ -2502,8 +2503,8 @@ void main() {
     var immersive = false;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
@@ -2536,8 +2537,8 @@ void main() {
       'unmounts first', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Viewfinder(
             itemCount: 4,
             controller: controller,
@@ -2551,7 +2552,7 @@ void main() {
     controller.jumpTo(2);
     // Unmount before that frame ends — the deferred callback finds the
     // state gone and completes without navigating.
-    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    await tester.pumpWidget(const TestApp(home: SizedBox.shrink()));
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
@@ -2564,8 +2565,8 @@ void main() {
       'accumulator', (tester) async {
     final controller = ViewfinderController(initialIndex: 2);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2599,8 +2600,8 @@ void main() {
       'scroll-inertia-cancel', (tester) async {
     final controller = ViewfinderController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2644,8 +2645,8 @@ void main() {
   ) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: SizedBox(
             width: 400,
             height: 400,
@@ -2697,8 +2698,8 @@ void main() {
   ) async {
     final controller = ViewfinderImageController();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: Center(
             child: SizedBox(
               width: 0,
@@ -2727,8 +2728,8 @@ void main() {
     var collapsed = true;
     late StateSetter rebuild;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      TestApp(
+        home: TestScaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;

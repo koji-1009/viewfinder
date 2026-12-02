@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
 import 'package:viewfinder/src/pan_gate.dart';
+
+import 'app_support.dart';
 
 double _xyScaleOf(Matrix4 m) {
   final s = m.storage;
@@ -17,11 +19,11 @@ void main() {
     testWidgets('two-finger pinch scales around focal point', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -59,11 +61,13 @@ void main() {
         Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: SizedBox.expand(child: Container(color: Colors.red)),
+              child: SizedBox.expand(
+                child: Container(color: const Color(0xFFF44336)),
+              ),
             ),
           ),
         ),
@@ -163,13 +167,13 @@ void main() {
     testWidgets('pinch past maxScale clamps the matrix scale', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               minScale: 1,
               maxScale: 3,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -207,11 +211,11 @@ void main() {
       // the X/Y scale below 1.
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -254,11 +258,11 @@ void main() {
         Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -284,11 +288,11 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.green),
+              child: Container(color: const Color(0xFF4CAF50)),
             ),
           ),
         ),
@@ -323,12 +327,12 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               rotateEnabled: true,
-              child: Container(color: Colors.green),
+              child: Container(color: const Color(0xFF4CAF50)),
             ),
           ),
         ),
@@ -360,11 +364,11 @@ void main() {
     testWidgets('scroll wheel zooms around pointer', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -385,12 +389,12 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               scaleEnabled: false,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -410,12 +414,12 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               enableMouseWheelZoom: false,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -435,12 +439,12 @@ void main() {
         'enableMouseWheelZoom=false', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               enableMouseWheelZoom: false,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -459,12 +463,12 @@ void main() {
       Future<double> scaleAfterTrackpadScroll({required bool wheel}) async {
         final controller = TransformationController();
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          TestApp(
+            home: TestScaffold(
               body: ZoomableViewport(
                 transformationController: controller,
                 enableMouseWheelZoom: wheel,
-                child: Container(color: Colors.blue),
+                child: Container(color: const Color(0xFF2196F3)),
               ),
             ),
           ),
@@ -492,13 +496,13 @@ void main() {
         'convention)', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               minScale: 0.5,
               maxScale: 10,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -527,13 +531,13 @@ void main() {
       // stuck in single-finger drag.
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               minScale: 0.5,
               maxScale: 10,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -577,14 +581,14 @@ void main() {
       final controller = TransformationController();
       var doubleTaps = 0;
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onDoubleTap: () => doubleTaps++,
               child: ZoomableViewport(
                 transformationController: controller,
-                child: Container(color: Colors.blue),
+                child: Container(color: const Color(0xFF2196F3)),
               ),
             ),
           ),
@@ -609,15 +613,15 @@ void main() {
       );
       final saw = <AxisDirection>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               panGate: (direction) {
                 saw.add(direction);
                 return ViewfinderPanVerdict.release;
               },
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -636,13 +640,13 @@ void main() {
         Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               panGate: (_) => ViewfinderPanVerdict.compete,
               doubleTapDragZoom: false, // isolate from DTD arena effects
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -671,15 +675,15 @@ void main() {
       );
       final saw = <AxisDirection>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               panGate: (direction) {
                 saw.add(direction);
                 return ViewfinderPanVerdict.compete;
               },
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -703,15 +707,15 @@ void main() {
       );
       final saw = <AxisDirection>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               panGate: (direction) {
                 saw.add(direction);
                 return ViewfinderPanVerdict.release;
               },
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -733,11 +737,11 @@ void main() {
         'double-tap-drag zoom', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -773,11 +777,11 @@ void main() {
         Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -803,13 +807,13 @@ void main() {
         'onDragUpdate repeatedly', (tester) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               minScale: 0.5,
               maxScale: 10,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -834,13 +838,13 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               minScale: 0.5,
               maxScale: 10,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -863,11 +867,11 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -891,15 +895,15 @@ void main() {
       );
       final edgeHits = <(Axis, int)>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
               child: ZoomableViewport(
                 transformationController: controller,
                 onEdgeHit: (axis, sign) => edgeHits.add((axis, sign)),
-                child: Container(color: Colors.blue),
+                child: Container(color: const Color(0xFF2196F3)),
               ),
             ),
           ),
@@ -923,15 +927,15 @@ void main() {
       );
       final edgeHits = <(Axis, int)>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
               child: ZoomableViewport(
                 transformationController: controller,
                 onEdgeHit: (axis, sign) => edgeHits.add((axis, sign)),
-                child: Container(color: Colors.blue),
+                child: Container(color: const Color(0xFF2196F3)),
               ),
             ),
           ),
@@ -955,8 +959,8 @@ void main() {
       );
       final verticalEdgeHits = <int>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
@@ -965,7 +969,7 @@ void main() {
                 onEdgeHit: (axis, sign) {
                   if (axis == Axis.vertical) verticalEdgeHits.add(sign);
                 },
-                child: Container(color: Colors.green),
+                child: Container(color: const Color(0xFF4CAF50)),
               ),
             ),
           ),
@@ -990,15 +994,15 @@ void main() {
       );
       final edgeHits = <(Axis, int)>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
               child: ZoomableViewport(
                 transformationController: controller,
                 onEdgeHit: (axis, sign) => edgeHits.add((axis, sign)),
-                child: Container(color: Colors.blue),
+                child: Container(color: const Color(0xFF2196F3)),
               ),
             ),
           ),
@@ -1027,14 +1031,14 @@ void main() {
         Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: SizedBox(
               width: 400,
               height: 400,
               child: ZoomableViewport(
                 transformationController: controller,
-                child: Container(color: Colors.blue),
+                child: Container(color: const Color(0xFF2196F3)),
               ),
             ),
           ),
@@ -1222,12 +1226,12 @@ void main() {
     ) async {
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               maxScale: 20,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -1280,8 +1284,8 @@ void main() {
       Size box = const Size(400, 400);
       late StateSetter setBox;
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: Center(
               child: StatefulBuilder(
                 builder: (_, setState) {
@@ -1290,7 +1294,7 @@ void main() {
                     size: box,
                     child: ZoomableViewport(
                       transformationController: controller,
-                      child: Container(color: Colors.blue),
+                      child: Container(color: const Color(0xFF2196F3)),
                     ),
                   );
                 },
@@ -1339,12 +1343,12 @@ void main() {
         Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
               panGate: (_) => ViewfinderPanVerdict.claim,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -1369,11 +1373,11 @@ void main() {
         Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),
@@ -1401,11 +1405,11 @@ void main() {
       // flickered between centered and dragged on alternating frames.
       final controller = TransformationController();
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        TestApp(
+          home: TestScaffold(
             body: ZoomableViewport(
               transformationController: controller,
-              child: Container(color: Colors.blue),
+              child: Container(color: const Color(0xFF2196F3)),
             ),
           ),
         ),

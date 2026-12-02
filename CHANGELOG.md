@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* The test suite no longer imports `package:flutter/material.dart`; it runs on widgets-layer stand-ins for `MaterialApp`, `Scaffold` and `MaterialPageRoute`.
+
 ## 1.1.0
 
 ### API additions
