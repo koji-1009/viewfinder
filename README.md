@@ -13,7 +13,7 @@ Accepts any `ImageProvider` (`NetworkImage`, `AssetImage`, `FileImage`, `MemoryI
 
 [https://koji-1009.github.io/viewfinder/](https://koji-1009.github.io/viewfinder/)
 
-A hosted build of the example app — try the gallery, single-photo viewer, vertical pager, embedded zoom, and rotation scenarios in the browser.
+A hosted build of the example app — try the gallery, single-photo viewer, vertical pager, embedded zoom, rotation, and content-warning scenarios in the browser. The gallery's settings sheet (tune icon) flips the knobs below live.
 
 
 <p align="center">
@@ -97,6 +97,8 @@ const ViewfinderInitialScale.cover()        // fill-viewport, crop overflow
 const ViewfinderInitialScale.cover(1.2)     // 120% of fill
 ```
 
+![A landscape photo in a portrait viewport at contain(), contain(0.8) and cover()](doc/screenshots/initial_scale.png)
+
 For an "always 2×" feel, use `contain(2.0)`.
 
 ## Zoom & pan
@@ -110,7 +112,7 @@ All scale knobs are **relative to the initial scale** — `1.0` always means "ex
 | `minScale` / `maxScale`             | `1.0` / `8.0`                 | Hard zoom bounds, relative to the initial scale. `minScale` must be `<= 1.0` and `maxScale >= 1.0` so the initial state stays in bounds.                                                         |
 | `doubleTapScales`                   | `[1.0, 2.5, 5.0]`             | Cycle through these on each double-tap, relative to the initial scale. Pass `[]` to disable double-tap zoom (including double-tap-drag). Per-item override via `ViewfinderItem.doubleTapScales`. |
 | `rubberBandPan`                     | `true`                        | When zoomed and panned past an edge, the displacement diminishes elastically and snaps back on release. Pass `false` for hard edge clamping.                                                     |
-| `rotateEnabled`                     | `false`                       | Two-finger rotation. Off by default because Flutter's `ScaleGestureRecognizer` reports rotation only when explicitly enabled.                                                                    |
+| `rotateEnabled`                     | `false`                       | Two-finger rotation. Off by default to keep the photo upright, as photo viewers do. Programmatic rotation through the controller works either way.                                               |
 | `interactionEndFrictionCoefficient` | `kViewfinderDefaultFlingDrag` | Friction for post-release fling on translation and scale. Lower = longer glide. Defaults to `0.0000135`.                                                                                         |
 | `panEnabled` / `scaleEnabled`       | `true` / `true`               | Disable pan or scale individually. Useful for embedded read-only zoom.                                                                                                                           |
 | `doubleTapDragZoom`                 | `true`                        | Double-tap-and-hold, then slide to zoom continuously (iOS Photos style).                                                                                                                         |
@@ -136,7 +138,7 @@ Knobs on `Viewfinder` that control how pages flow.
 | `swipeDragDevices`        | `kViewfinderDefaultSwipeDragDevices` | Pointer kinds allowed to swipe the underlying `PageView`. Default includes mouse / trackpad / touch / stylus. Pass a narrower set to opt out.                                                                             |
 | `enableKeyboardShortcuts` | `true`                               | Arrow keys (visual order — RTL/`reverse`-aware), PageUp/Down (logical order), Esc (two-stage). Disable to take over the keyboard.                                                                                         |
 | `allowImplicitScrolling`  | `true`                               | Forwarded to `PageView.allowImplicitScrolling` for accessible focus traversal.                                                                                                                                            |
-| `mouseWheelBehavior`      | `.zoom`                              | `.zoom` zooms around the pointer; `.paging` splits scrolling by axis — along the pager turns pages (one per gesture), across it zooms. During the ~280 ms turn animation the pager ignores drags.                         |
+| `mouseWheelBehavior`      | `.zoom`                              | `.zoom` zooms around the pointer; `.paging` splits scrolling by axis — along the pager turns pages (one per gesture), across it zooms. During the ~400 ms turn animation the pager ignores drags.                         |
 | `onScaleStateChanged`     | —                                    | Fires when the current page transitions initial ⇄ zoomed — the hook for app chrome that reacts to zoom. Coalesced, not per-frame.                                                                                         |
 | `keepAlivePages`          | `false`                              | Keep off-screen pages' `State` alive (e.g. a `.child` page's video position). The pan/zoom transform still resets on page leave.                                                                                          |
 | `restorationId`           | —                                    | Forwarded to `PageView.restorationId`; the page position survives state restoration.                                                                                                                                      |
@@ -188,6 +190,8 @@ For the complementary "swipe past the last page to leave" gesture, see `dismissO
 ## Thumbnail strip
 
 `thumbnails: ViewfinderThumbnails(...)` overlays a strip on one edge of the full-bleed viewer, keeps the selected tile centred, and turns the page on a tap. `ViewfinderThumbnails.custom(itemBuilder: ...)` draws the tiles yourself.
+
+![The thumbnail strip at the bottom, on the left, and in a thumbnailBar under a page counter](doc/screenshots/thumbnails.png)
 
 `selectOnScroll: true` turns the strip into a scrubber: it snaps so a tile always sits at its centre, and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls the strip. The pager jumps without animating and `onPageChanged` fires as the centred tile changes from frame to frame (a page skipped within one frame is not reported). Adjacent-page precaching and the screen-reader announcement wait until the scrub ends; with `allowImplicitScrolling` on (the default) the pager still builds, and so decodes, the pages next to each one shown. The strip's main-axis `padding` gives way to the padding that lets the first and last tiles reach the centre.
 
@@ -252,6 +256,8 @@ For the pages, `itemBuilder` gets the gallery's own `context`, outside it: read 
 
 `pageFrameBuilder` on a `ViewfinderItem` wraps that page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. `child` is the viewer; place it exactly once (leaving it out disposes the viewer and its zoom). Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image, and the frame's own state is rebuilt when the slot starts showing other content.
 
+![A blurred content-warning barrier with a blurred thumbnail, and a caption that stays put over a zoomed photo](doc/screenshots/page_frames.png)
+
 ```dart
 ViewfinderItem(
   image: photo.image,
@@ -284,6 +290,8 @@ Sealed `ViewfinderPageIndicator`, three variants:
 * `ViewfinderPageIndicatorDots` — one dot per page. Exposes a "Page i of N" label to screen readers (`semanticLabelBuilder` to localize). Pass `dotsBuilder` to render the row yourself.
 * `ViewfinderPageIndicatorLabel` — single text label, default `"i / N"`. Pass `labelBuilder` for full control.
 * `ViewfinderPageIndicatorAdaptive` — dots up to `maxDots`, then falls back to the label. The most common pick.
+
+![The dots indicator on a six-page gallery and the label indicator on a fourteen-page gallery](doc/screenshots/page_indicator.png)
 
 All variants take `alignment`, `padding`, and `safeArea` (default `true` — a bottom-aligned indicator stays above the home indicator / browser chrome).
 
@@ -340,7 +348,7 @@ controller.rotation;                  // double
 
 // Direct matrix control (absolute matrices).
 final m = controller.currentTransform;
-controller.jumpToTransform(m..translate(20.0, 0.0));
+controller.jumpToTransform(m..translateByDouble(20, 0, 0, 1));
 controller.animateToTransform(targetMatrix);
 
 // Edge-state introspection.
