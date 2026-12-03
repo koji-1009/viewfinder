@@ -431,7 +431,7 @@ class _ViewfinderImageState extends State<ViewfinderImage>
   void didUpdateWidget(covariant ViewfinderImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller?._detach(this);
+      oldWidget.controller?._release(this);
       widget.controller?._attach(this);
     }
     // Reset on either an explicit initial-scale change or a content
@@ -478,8 +478,8 @@ class _ViewfinderImageState extends State<ViewfinderImage>
     // Detach here (not in dispose) so a tree rearrangement that
     // mounts a new ViewfinderImage at the same controller before the
     // outgoing one is disposed does not leave both states attached
-    // briefly. If the framework reactivates this State, [activate]
-    // re-attaches.
+    // briefly. If the framework reactivates this State (a GlobalKey
+    // move), [activate] re-attaches; otherwise [dispose] releases.
     widget.controller?._detach(this);
     super.deactivate();
   }
@@ -487,14 +487,12 @@ class _ViewfinderImageState extends State<ViewfinderImage>
   @override
   void activate() {
     super.activate();
-    widget.controller?._attach(this);
+    widget.controller?._reattach(this);
   }
 
   @override
   void dispose() {
-    // Idempotent — `_detach` is a no-op when this state is already
-    // detached, which it normally is by this point (deactivate ran).
-    widget.controller?._detach(this);
+    widget.controller?._release(this);
     _transformation
       ..removeListener(_notifyScaleChange)
       ..dispose();
@@ -1175,11 +1173,24 @@ class ViewfinderImageController extends ChangeNotifier {
     super.dispose();
   }
 
-  // Lifecycle hooks do not call notifyListeners — neither attach nor
-  // detach changes any user-observable property at the moment they fire.
-  // Real state changes (transform, scaleState, canSwipe results) flow
-  // through [_bump] from the transform-controller listener.
+  // Attaching and moving do not notify: neither changes what the
+  // controller reports at the moment it happens. Real state changes
+  // (transform, scaleState, canSwipe results) flow through [_bump] from
+  // the transform-controller listener, and a viewer's end through
+  // [_release].
+
+  /// A viewer starts using this controller: in `initState`, or as a new
+  /// controller in `didUpdateWidget`.
   void _attach(_ViewfinderImageState s) {
+    _bind(s);
+    _lastSignal = null;
+  }
+
+  /// The same viewer comes back after [_detach]: a GlobalKey moved it.
+  /// It keeps its transform, so the last reading stays.
+  void _reattach(_ViewfinderImageState s) => _bind(s);
+
+  void _bind(_ViewfinderImageState s) {
     if (_disposed) return;
     assert(
       _state == null || identical(_state, s),
@@ -1190,26 +1201,25 @@ class ViewfinderImageController extends ChangeNotifier {
       'reads through the controller.)',
     );
     _state = s;
-    _lastSignal = null;
   }
 
+  /// The viewer left the tree; it may come back ([_reattach]) or end
+  /// ([_release]).
   void _detach(_ViewfinderImageState s) {
     if (_disposed) return;
-    if (identical(_state, s)) {
-      final reported = _lastSignal != null;
-      _state = null;
-      _lastSignal = null;
-      // The viewer left the tree (a page frame stopped placing it):
-      // whatever a listener derived from its transform — the gallery's
-      // swipe lock and dismiss gate — no longer holds. Tell it after the
-      // frame (detach runs mid-build), unless the viewer came back in
-      // that frame, as a GlobalKey move re-attaches it.
-      if (reported) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!_disposed && _state == null) notifyListeners();
-        });
-      }
-    }
+    if (identical(_state, s)) _state = null;
+  }
+
+  /// The viewer stops using this controller: it was disposed, or it
+  /// took another controller. Whatever a listener derived from its
+  /// transform — the gallery's swipe lock and dismiss gate — no longer
+  /// holds, unless another viewer has since attached.
+  void _release(_ViewfinderImageState s) {
+    if (_disposed) return;
+    _detach(s);
+    if (_state != null || _lastSignal == null) return;
+    _lastSignal = null;
+    _notify();
   }
 
   /// Called by the view whenever the transformation or viewport changes.
@@ -1220,9 +1230,14 @@ class ViewfinderImageController extends ChangeNotifier {
     final next = _state?._swipeSignals();
     if (next == _lastSignal) return;
     _lastSignal = next;
+    _notify();
+  }
+
+  void _notify() {
     // A content swap notifies during build (didUpdateWidget →
-    // jumpToInitial → synchronous transform notify); a listener that
-    // calls setState would throw. Defer past the frame.
+    // jumpToInitial → synchronous transform notify), and a viewer is
+    // disposed at the end of a frame; a listener that calls setState
+    // would throw. Defer past the frame.
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

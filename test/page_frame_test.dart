@@ -87,10 +87,10 @@ Future<void> _pinchOut(WidgetTester tester, Offset center) async {
   await tester.pumpAndSettle();
 }
 
-/// A frame that, when `show` is called, covers the photo and resets the
-/// page's zoom through `Viewfinder.pageOf` — no state in the parent.
+/// A frame whose "cover" button covers the photo and resets the page's
+/// zoom through `Viewfinder.pageOf` — no state in the parent.
 class _ResettingBarrier extends StatefulWidget {
-  const _ResettingBarrier({super.key, required this.child});
+  const _ResettingBarrier({required this.child});
 
   final Widget child;
 
@@ -101,7 +101,7 @@ class _ResettingBarrier extends StatefulWidget {
 class _ResettingBarrierState extends State<_ResettingBarrier> {
   bool shown = false;
 
-  void show() {
+  void _show() {
     setState(() => shown = true);
     Viewfinder.pageOf(context).imageController.reset();
   }
@@ -109,7 +109,19 @@ class _ResettingBarrierState extends State<_ResettingBarrier> {
   @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
-    children: [AbsorbPointer(absorbing: shown, child: widget.child)],
+    children: [
+      AbsorbPointer(absorbing: shown, child: widget.child),
+      if (!shown)
+        Align(
+          alignment: Alignment.topLeft,
+          child: GestureDetector(
+            key: const Key('cover'),
+            behavior: HitTestBehavior.opaque,
+            onTap: _show,
+            child: const SizedBox.square(dimension: 40),
+          ),
+        ),
+    ],
   );
 }
 
@@ -557,6 +569,7 @@ void main() {
         WidgetTester tester,
         ViewfinderController controller, {
         required ViewfinderMouseWheelBehavior behavior,
+        bool ignorePointer = false,
       }) async {
         await tester.pumpWidget(
           _app(
@@ -564,8 +577,11 @@ void main() {
               itemCount: 3,
               controller: controller,
               mouseWheelBehavior: behavior,
-              itemBuilder: (_, i) =>
-                  _childItem(i, pageFrameBuilder: _overlayFrame),
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: (context, child) =>
+                    _overlayFrame(context, child, ignorePointer: ignorePointer),
+              ),
             ),
           ),
         );
@@ -597,6 +613,31 @@ void main() {
         expect(
           _imageController(tester).scaleState,
           ViewfinderScaleState.initial,
+        );
+      });
+
+      testWidgets('zoom mode: through an IgnorePointer overlay the wheel '
+          'reaches the viewer, and the pager scrolls as without a frame', (
+        tester,
+      ) async {
+        final controller = ViewfinderController();
+        final pager = await pumpWheelGallery(
+          tester,
+          controller,
+          behavior: ViewfinderMouseWheelBehavior.zoom,
+          ignorePointer: true,
+        );
+        // A fitting photo does not take a horizontal scroll.
+        await scroll(tester, const Offset(120, 0));
+        await tester.pump();
+        expect(pager.page, greaterThan(0));
+        await tester.pumpAndSettle();
+        // A vertical scroll zooms it.
+        await scroll(tester, const Offset(0, -120));
+        await tester.pumpAndSettle();
+        expect(
+          _imageController(tester).scaleState,
+          ViewfinderScaleState.zoomed,
         );
       });
 
@@ -682,28 +723,26 @@ void main() {
     testWidgets('a page zoomed before a blocking overlay appears stays '
         'swipe-locked until its zoom is reset', (tester) async {
       final controller = ViewfinderController();
-      var framed = false;
-      late StateSetter setFramed;
+      final framed = ValueNotifier<bool>(false);
+      addTearDown(framed.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setFramed = setState;
-              return Viewfinder(
-                itemCount: 3,
-                controller: controller,
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: framed ? _overlayFrame : null,
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: framed,
+            builder: (context, isFramed, _) => Viewfinder(
+              itemCount: 3,
+              controller: controller,
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: isFramed ? _overlayFrame : null,
+              ),
+            ),
           ),
         ),
       );
       _imageController(tester).animateToScale(3);
       await tester.pumpAndSettle();
-      setFramed(() => framed = true);
+      framed.value = true;
       await tester.pump();
 
       await tester.dragFrom(const Offset(300, 150), const Offset(-300, 0));
@@ -722,30 +761,28 @@ void main() {
         'frees swiping and dismissing', (tester) async {
       final controller = ViewfinderController();
       var dismissed = 0;
-      var fitWhileBlocked = false;
-      late StateSetter setFit;
+      final fitWhileBlocked = ValueNotifier<bool>(false);
+      addTearDown(fitWhileBlocked.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setFit = setState;
-              return Viewfinder(
-                itemCount: 3,
-                controller: controller,
-                dismiss: ViewfinderDismiss(
-                  onDismiss: () => dismissed++,
-                  threshold: 0.1,
-                ),
-                itemBuilder: (_, i) => ViewfinderItem.child(
-                  contentKey: i,
-                  initialScale: fitWhileBlocked
-                      ? const ViewfinderInitialScale.contain()
-                      : const ViewfinderInitialScale.contain(2),
-                  pageFrameBuilder: _overlayFrame,
-                  child: const SizedBox.expand(),
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: fitWhileBlocked,
+            builder: (context, fit, _) => Viewfinder(
+              itemCount: 3,
+              controller: controller,
+              dismiss: ViewfinderDismiss(
+                onDismiss: () => dismissed++,
+                threshold: 0.1,
+              ),
+              itemBuilder: (_, i) => ViewfinderItem.child(
+                contentKey: i,
+                initialScale: fit
+                    ? const ViewfinderInitialScale.contain()
+                    : const ViewfinderInitialScale.contain(2),
+                pageFrameBuilder: _overlayFrame,
+                child: const SizedBox.expand(),
+              ),
+            ),
           ),
         ),
       );
@@ -767,7 +804,7 @@ void main() {
       // resetCurrentImage cannot help: the page is at its initial scale.
       expect(controller.resetCurrentImage(), isFalse);
 
-      setFit(() => fitWhileBlocked = true);
+      fitWhileBlocked.value = true;
       await tester.pumpAndSettle();
       await pullDown();
       expect(dismissed, 1);
@@ -783,21 +820,19 @@ void main() {
   group('ViewfinderItem.pageFrameBuilder state', () {
     testWidgets('adding and removing the frame keeps the viewer and its '
         'zoom', (tester) async {
-      var framed = false;
-      late StateSetter setFramed;
+      final framed = ValueNotifier<bool>(false);
+      addTearDown(framed.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setFramed = setState;
-              return Viewfinder(
-                itemCount: 2,
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: framed ? _overlayFrame : null,
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: framed,
+            builder: (context, isFramed, _) => Viewfinder(
+              itemCount: 2,
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: isFramed ? _overlayFrame : null,
+              ),
+            ),
           ),
         ),
       );
@@ -806,7 +841,7 @@ void main() {
       _imageController(tester, viewer).animateToScale(3);
       await tester.pumpAndSettle();
 
-      setFramed(() => framed = true);
+      framed.value = true;
       await tester.pump();
       expect(find.byKey(_overlayKey), findsWidgets);
       expect(identical(tester.state(viewer), state), isTrue);
@@ -815,7 +850,7 @@ void main() {
         ViewfinderScaleState.zoomed,
       );
 
-      setFramed(() => framed = false);
+      framed.value = false;
       await tester.pump();
       expect(find.byKey(_overlayKey), findsNothing);
       expect(identical(tester.state(viewer), state), isTrue);
@@ -826,50 +861,46 @@ void main() {
     });
 
     testWidgets('changing the frame keeps the viewer', (tester) async {
-      var wide = false;
-      late StateSetter setWide;
+      final wide = ValueNotifier<bool>(false);
+      addTearDown(wide.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setWide = setState;
-              return Viewfinder(
-                itemCount: 1,
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: (context, child) => wide
-                      ? Column(children: [Expanded(child: child)])
-                      : Padding(padding: const .all(8), child: child),
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: wide,
+            builder: (context, isWide, _) => Viewfinder(
+              itemCount: 1,
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: (context, child) => isWide
+                    ? Column(children: [Expanded(child: child)])
+                    : Padding(padding: const .all(8), child: child),
+              ),
+            ),
           ),
         ),
       );
       final state = tester.state(_viewer());
-      setWide(() => wide = true);
+      wide.value = true;
       await tester.pump();
       expect(identical(tester.state(_viewer()), state), isTrue);
     });
 
     testWidgets('the frame follows the content: a reordered slot gets a '
         'fresh frame', (tester) async {
-      var order = [0, 1];
-      late StateSetter setOrder;
+      final order = ValueNotifier<List<int>>([0, 1]);
+      addTearDown(order.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setOrder = setState;
-              return Viewfinder(
-                itemCount: 2,
-                itemBuilder: (_, i) => _childItem(
-                  order[i],
-                  pageFrameBuilder: (context, child) =>
-                      _RevealFrame(child: child),
-                ),
-              );
-            },
+          ValueListenableBuilder<List<int>>(
+            valueListenable: order,
+            builder: (context, slots, _) => Viewfinder(
+              itemCount: 2,
+              itemBuilder: (_, i) => _childItem(
+                slots[i],
+                pageFrameBuilder: (context, child) =>
+                    _RevealFrame(child: child),
+              ),
+            ),
           ),
         ),
       );
@@ -882,37 +913,35 @@ void main() {
       expect(revealed, findsNothing);
 
       // Same slot, other content.
-      setOrder(() => order = [1, 0]);
+      order.value = [1, 0];
       await tester.pump();
       expect(revealed, findsOneWidget);
 
       // Unchanged content keeps its frame state.
       await tester.tap(revealed);
       await tester.pump();
-      setOrder(() {});
+      order.value = [1, 0];
       await tester.pump();
       expect(revealed, findsNothing);
     });
 
     testWidgets('a resize of a ResizeImage item keeps the frame, as it keeps '
         'the zoom', (tester) async {
-      var width = 100;
-      late StateSetter setWidth;
+      final width = ValueNotifier<int>(100);
+      addTearDown(width.dispose);
       final photo = memoryImage('photo');
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setWidth = setState;
-              return Viewfinder(
-                itemCount: 1,
-                itemBuilder: (_, _) => ViewfinderItem(
-                  image: ResizeImage(photo, width: width),
-                  pageFrameBuilder: (context, child) =>
-                      _RevealFrame(child: child),
-                ),
-              );
-            },
+          ValueListenableBuilder<int>(
+            valueListenable: width,
+            builder: (context, decodeWidth, _) => Viewfinder(
+              itemCount: 1,
+              itemBuilder: (_, _) => ViewfinderItem(
+                image: ResizeImage(photo, width: decodeWidth),
+                pageFrameBuilder: (context, child) =>
+                    _RevealFrame(child: child),
+              ),
+            ),
           ),
         ),
       );
@@ -922,7 +951,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The screen rotated: the app sizes its decode anew.
-      setWidth(() => width = 200);
+      width.value = 200;
       await tester.pump();
       expect(_imageController(tester).scaleState, ViewfinderScaleState.zoomed);
       expect(find.byKey(const Key('reveal')), findsNothing);
@@ -930,42 +959,40 @@ void main() {
 
     testWidgets('an AnimatedSwitcher over the child (not around it) '
         'animates the overlay without disturbing the viewer', (tester) async {
-      var shown = false;
-      late StateSetter setShown;
+      final shown = ValueNotifier<bool>(false);
+      addTearDown(shown.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setShown = setState;
-              return Viewfinder(
-                itemCount: 1,
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: (context, child) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      child,
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        child: shown
-                            ? const ColoredBox(
-                                key: _overlayKey,
-                                color: Color(0x80000000),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
+          ValueListenableBuilder<bool>(
+            valueListenable: shown,
+            builder: (context, isShown, _) => Viewfinder(
+              itemCount: 1,
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: (context, child) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    child,
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: isShown
+                          ? const ColoredBox(
+                              key: _overlayKey,
+                              color: Color(0x80000000),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
                 ),
-              );
-            },
+              ),
+            ),
           ),
         ),
       );
       final state = tester.state(_viewer());
-      setShown(() => shown = true);
+      shown.value = true;
       await tester.pump(const Duration(milliseconds: 100));
-      setShown(() => shown = false);
+      shown.value = false;
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -997,23 +1024,21 @@ void main() {
     testWidgets('keepAlivePages: toggling the frame keeps the viewer, on '
         'screen and kept alive off screen', (tester) async {
       final controller = ViewfinderController();
-      var framed = false;
-      late StateSetter setFramed;
+      final framed = ValueNotifier<bool>(false);
+      addTearDown(framed.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setFramed = setState;
-              return Viewfinder(
-                itemCount: 3,
-                controller: controller,
-                keepAlivePages: true,
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: framed ? _overlayFrame : null,
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: framed,
+            builder: (context, isFramed, _) => Viewfinder(
+              itemCount: 3,
+              controller: controller,
+              keepAlivePages: true,
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: isFramed ? _overlayFrame : null,
+              ),
+            ),
           ),
         ),
       );
@@ -1026,9 +1051,9 @@ void main() {
         skipOffstage: false,
       );
       final state = tester.state(viewer);
-      setFramed(() => framed = true);
+      framed.value = true;
       await tester.pump();
-      setFramed(() => framed = false);
+      framed.value = false;
       await tester.pump();
       expect(identical(tester.state(viewer), state), isTrue);
 
@@ -1036,10 +1061,10 @@ void main() {
       controller.jumpTo(2);
       await tester.pumpAndSettle();
       expect(find.byKey(ViewfinderKeys.page(0)), findsNothing);
-      setFramed(() => framed = true);
+      framed.value = true;
       await tester.pump();
       expect(identical(tester.state(viewer), state), isTrue);
-      setFramed(() => framed = false);
+      framed.value = false;
       await tester.pump();
       controller.jumpTo(0);
       await tester.pumpAndSettle();
@@ -1185,7 +1210,6 @@ void main() {
     testWidgets('a barrier frame resets the page the user zoomed, and the '
         'page swipes again', (tester) async {
       final controller = ViewfinderController();
-      final barrier = GlobalKey<_ResettingBarrierState>();
       await tester.pumpWidget(
         _app(
           Viewfinder(
@@ -1194,14 +1218,19 @@ void main() {
             itemBuilder: (_, i) => _childItem(
               i,
               pageFrameBuilder: (context, child) =>
-                  _ResettingBarrier(key: i == 0 ? barrier : null, child: child),
+                  _ResettingBarrier(child: child),
             ),
           ),
         ),
       );
       _imageController(tester).animateToScale(3);
       await tester.pumpAndSettle();
-      barrier.currentState!.show();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ViewfinderKeys.page(0)),
+          matching: find.byKey(const Key('cover')),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(_imageController(tester).scaleState, ViewfinderScaleState.initial);
       await swipeLeft(tester);
@@ -1212,32 +1241,30 @@ void main() {
         'swipeable and reports the zoom gone', (tester) async {
       final controller = ViewfinderController();
       final states = <ViewfinderScaleState>[];
-      var hidden = false;
-      late StateSetter setHidden;
+      final hidden = ValueNotifier<bool>(false);
+      addTearDown(hidden.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setHidden = setState;
-              return Viewfinder(
-                itemCount: 3,
-                controller: controller,
-                onScaleStateChanged: (_, s) => states.add(s),
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: (context, child) => hidden
-                      ? const ColoredBox(color: Color(0xFF000000))
-                      : child,
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: hidden,
+            builder: (context, isHidden, _) => Viewfinder(
+              itemCount: 3,
+              controller: controller,
+              onScaleStateChanged: (_, s) => states.add(s),
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: (context, child) => isHidden
+                    ? const ColoredBox(color: Color(0xFF000000))
+                    : child,
+              ),
+            ),
           ),
         ),
       );
       _imageController(tester).animateToScale(3);
       await tester.pumpAndSettle();
       expect(states, [ViewfinderScaleState.zoomed]);
-      setHidden(() => hidden = true);
+      hidden.value = true;
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(states, [
@@ -1251,30 +1278,28 @@ void main() {
     testWidgets('adding and removing a frame on a zoomed page reports no '
         'scale change', (tester) async {
       final states = <ViewfinderScaleState>[];
-      var framed = false;
-      late StateSetter setFramed;
+      final framed = ValueNotifier<bool>(false);
+      addTearDown(framed.dispose);
       await tester.pumpWidget(
         _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setFramed = setState;
-              return Viewfinder(
-                itemCount: 2,
-                onScaleStateChanged: (_, s) => states.add(s),
-                itemBuilder: (_, i) => _childItem(
-                  i,
-                  pageFrameBuilder: framed ? _overlayFrame : null,
-                ),
-              );
-            },
+          ValueListenableBuilder<bool>(
+            valueListenable: framed,
+            builder: (context, isFramed, _) => Viewfinder(
+              itemCount: 2,
+              onScaleStateChanged: (_, s) => states.add(s),
+              itemBuilder: (_, i) => _childItem(
+                i,
+                pageFrameBuilder: isFramed ? _overlayFrame : null,
+              ),
+            ),
           ),
         ),
       );
       _imageController(tester).animateToScale(3);
       await tester.pumpAndSettle();
-      setFramed(() => framed = true);
+      framed.value = true;
       await tester.pumpAndSettle();
-      setFramed(() => framed = false);
+      framed.value = false;
       await tester.pumpAndSettle();
       expect(states, [ViewfinderScaleState.zoomed]);
       expect(_imageController(tester).scaleState, ViewfinderScaleState.zoomed);
