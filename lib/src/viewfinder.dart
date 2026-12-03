@@ -568,7 +568,7 @@ class Viewfinder extends StatefulWidget {
   State<Viewfinder> createState() => _ViewfinderState();
 
   /// The state of the [Viewfinder] around [context]: for the widgets the
-  /// gallery builds — its pages, [chromeOverlays], the
+  /// gallery builds — its pages and their frames, [chromeOverlays], the
   /// bar in [thumbnailBar], the page indicator. A widget that calls it
   /// rebuilds when the state changes, the current page included.
   ///
@@ -586,8 +586,8 @@ class Viewfinder extends StatefulWidget {
         ),
         ErrorHint(
           'Call it from a widget the gallery builds: a page, a '
-          'chromeOverlay, or the thumbnailBar. For the pages, itemBuilder '
-          "gets the gallery's own context, outside it.",
+          'pageFrameBuilder, a chromeOverlay, or the thumbnailBar. For the '
+          "pages, itemBuilder gets the gallery's own context, outside it.",
         ),
         context.describeElement('The context used was'),
       ]);

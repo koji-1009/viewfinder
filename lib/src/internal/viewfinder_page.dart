@@ -1,5 +1,4 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/image.dart';
 import 'package:viewfinder/src/initial_scale.dart';
@@ -138,10 +137,7 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
       ),
     };
 
-    final viewer = KeyedSubtree(
-      key: _viewerKey,
-      child: _Viewer(child: page),
-    );
+    final viewer = KeyedSubtree(key: _viewerKey, child: page);
     page = viewer;
     if (item.pageFrameBuilder case final frameBuilder?) {
       // The frame's own state follows the content, not the slot: a
@@ -173,11 +169,24 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     // mode would change the element tree on a runtime
     // mouseWheelBehavior flip and recreate the page, dropping its
     // live zoom.
+    //
+    // Zoom mode: a scroll over a part of the frame the viewer is not hit
+    // under (a blocking overlay, a caption beside the photo) is consumed
+    // here, so the pager does not scroll under it — over the photo the
+    // wheel zooms instead.
     page = Listener(
       onPointerSignal: (event) {
         if (event is! PointerScrollEvent) return;
         final onWheel = widget.onWheelDelta;
-        if (onWheel == null) return;
+        if (onWheel == null) {
+          if (!_viewerHitBy(event)) {
+            GestureBinding.instance.pointerSignalResolver.register(
+              event,
+              (_) {},
+            );
+          }
+          return;
+        }
         final (:along, :cross) = splitScrollDelta(
           event.scrollDelta,
           widget.pagerAxis,
@@ -187,16 +196,6 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
           onWheel(event, along);
         });
       },
-      child: page,
-    );
-
-    // Zoom mode: a scroll over a part of the frame the viewer is not hit
-    // under (a blocking overlay, a caption beside the photo) is consumed
-    // here, so the pager does not scroll under it — over the photo the
-    // wheel zooms instead. A scroll the viewer was hit by is left to it.
-    // Mounted in both modes for the same reason as the Listener above.
-    page = _FrameScrollBarrier(
-      enabled: widget.onWheelDelta == null,
       child: page,
     );
 
@@ -218,74 +217,15 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
           )
         : page;
   }
-}
 
-/// Marks the page's viewer in the hit-test path, for
-/// [_FrameScrollBarrier].
-class _Viewer extends SingleChildRenderObjectWidget {
-  const _Viewer({required super.child});
-
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderViewer();
-}
-
-class _RenderViewer extends RenderProxyBox {}
-
-/// Consumes a scroll-wheel event that hits the page's frame but not
-/// its viewer, while [enabled].
-class _FrameScrollBarrier extends SingleChildRenderObjectWidget {
-  const _FrameScrollBarrier({required this.enabled, required super.child});
-
-  final bool enabled;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderFrameScrollBarrier(enabled: enabled);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderFrameScrollBarrier renderObject,
-  ) {
-    renderObject.enabled = enabled;
+  /// Whether [event] hits the page's viewer, by a fresh hit test at its
+  /// position, as `EditableText` re-tests a tap against its own render
+  /// object.
+  bool _viewerHitBy(PointerEvent event) {
+    final viewer = _viewerKey.currentContext?.findRenderObject();
+    if (viewer == null) return false;
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, event.position, event.viewId);
+    return result.path.any((entry) => entry.target == viewer);
   }
-}
-
-class _RenderFrameScrollBarrier extends RenderProxyBox {
-  _RenderFrameScrollBarrier({required this.enabled});
-
-  bool enabled;
-
-  @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    if (!size.contains(position)) return false;
-    final start = result.path.length;
-    if (!hitTestChildren(result, position: position)) return false;
-    // The entries after `start` are this box's descendants that were hit.
-    final viewerHit = result.path
-        .skip(start)
-        .any((entry) => entry.target is _RenderViewer);
-    result.add(_FrameHitTestEntry(this, position, viewerHit: viewerHit));
-    return true;
-  }
-
-  @override
-  void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
-    if (!enabled || event is! PointerScrollEvent) return;
-    if (entry case _FrameHitTestEntry(viewerHit: false)) {
-      GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
-    }
-  }
-}
-
-/// A [_RenderFrameScrollBarrier]'s entry: whether the event that hit it
-/// also hit the viewer.
-class _FrameHitTestEntry extends BoxHitTestEntry {
-  _FrameHitTestEntry(
-    super.target,
-    super.localPosition, {
-    required this.viewerHit,
-  });
-
-  final bool viewerHit;
 }
