@@ -51,19 +51,13 @@ class ViewfinderThumbnailStrip extends StatefulWidget {
 }
 
 class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
-  final _scrollController = ScrollController();
+  late final _scrollController = _StripScrollController(this);
 
-  /// A user scroll session is in progress ([ViewfinderThumbnails
-  /// .selectOnScroll] only): from the user's drag or wheel until the
-  /// strip's scroll position stops moving for the user.
-  bool _userScrolling = false;
-
-  /// The last index this session handed to `scrubTo`.
-  int? _lastScrubbed;
-
-  /// The page changed during this session for a reason other than the
-  /// strip's own scrub (a key, the controller, a swipe on the pager).
-  bool _changedElsewhere = false;
+  /// The scrub the user is driving ([ViewfinderThumbnails.selectOnScroll]
+  /// only): from the user's drag or wheel until the strip's scroll
+  /// position stops moving for the user. The gallery ends it early when
+  /// the page is turned some other way.
+  GalleryScrub? _scrub;
 
   /// The gallery the strip is built in, as of its latest dependency
   /// change.
@@ -86,18 +80,6 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   double get _extent => _config.size + _config.spacing;
 
   @override
-  void initState() {
-    super.initState();
-    // Bring the initially-selected tile into view on first render —
-    // a gallery opened at a non-zero index would otherwise show the
-    // strip scrolled to offset 0 with the highlight off-screen. Jump
-    // (no animation): there is no previous position to animate from.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scrollToCurrent(animate: false);
-    });
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final old = _galleryData;
@@ -105,56 +87,52 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
     _galleryData = Viewfinder.of(context);
     _galleryInternals = GalleryInternalsScope.maybeOf(context);
     _slotPosition = BarSlotScope.positionOf(context);
-    if (old == null) return;
-    _onInputsChanged(
-      oldIndex: old.currentIndex,
-      layoutChanged:
-          oldPosition != _position || old.reverse != _gallery.reverse,
-    );
+    if (old?.controller != _gallery.controller) {
+      // Follow the page as the gallery's controller reports it, as a
+      // TabBar follows its TabController.
+      old?.controller.removeListener(_followPage);
+      _gallery.controller.addListener(_followPage);
+    }
+    if (old != null &&
+        (oldPosition != _position ||
+            old.reverse != _gallery.reverse ||
+            old.itemCount != _gallery.itemCount)) {
+      _recentre();
+    }
   }
 
   @override
   void didUpdateWidget(covariant ViewfinderThumbnailStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Only what moves the tiles re-centres the strip at once: a config
-    // with a closure (an `itemBuilder`, a `semanticLabelBuilder`) built
-    // inline is unequal on every build, and must neither undo where the
-    // user scrolled a free strip nor turn page-change animations into
-    // jumps.
-    _onInputsChanged(
-      oldIndex: _gallery.currentIndex,
-      layoutChanged:
-          _movesTiles(oldWidget.config, widget.config) ||
-          (_slotPosition == null &&
-              oldWidget.config.position != widget.config.position),
-    );
+    if (!_config.selectOnScroll) {
+      // Scrubbing turned off mid-scrub: the listener that would see the
+      // scrub end is gone, so end it now.
+      _scrub?.end();
+      _scrub = null;
+    }
+    // Only what moves the tiles re-centres the strip: a config with a
+    // closure (an `itemBuilder`, a `semanticLabelBuilder`) built inline
+    // is unequal on every build, and must not undo where the user
+    // scrolled a free strip.
+    if (_movesTiles(oldWidget.config, widget.config) ||
+        (_slotPosition == null &&
+            oldWidget.config.position != widget.config.position)) {
+      _recentre();
+    }
   }
 
-  /// Follows a change of page or layout, unless the user is scrolling.
-  void _onInputsChanged({required int oldIndex, required bool layoutChanged}) {
-    final index = _gallery.currentIndex;
-    if (_userScrolling && !_config.selectOnScroll) {
-      // Scrubbing turned off mid-session: the listener that would see
-      // the session end is gone, so end it now.
-      _userScrolling = false;
-      _internals.endScrub();
-    }
-    if (_userScrolling) {
-      // Don't fight the finger: the strip re-centres once the session
-      // ends. Note a page change the scrub did not make, so the end of
-      // the session does not undo it.
-      if (index != oldIndex && index != _lastScrubbed) {
-        _changedElsewhere = true;
-      }
-      return;
-    }
-    if (layoutChanged || oldIndex != index) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_userScrolling) {
-          _scrollToCurrent(animate: !layoutChanged);
-        }
-      });
-    }
+  /// Centres the current tile at the strip's next layout, which the
+  /// change that calls this brings, unless the user is scrubbing.
+  void _recentre() {
+    if (_scrub != null || !_scrollController.hasClients) return;
+    (_scrollController.position as _StripScrollPosition).markNeedsCentring();
+  }
+
+  /// The gallery's page changed: bring its tile to the centre, unless
+  /// the user is scrubbing — the scrub made the change, or, ended by
+  /// it, re-centres when the user lets go.
+  void _followPage() {
+    if (_scrub == null) _scrollToCurrent();
   }
 
   static bool _movesTiles(ViewfinderThumbnails a, ViewfinderThumbnails b) =>
@@ -166,7 +144,8 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
 
   @override
   void dispose() {
-    if (_userScrolling) _internals.endScrub();
+    _scrub?.end();
+    _gallery.controller.removeListener(_followPage);
     _scrollController.dispose();
     super.dispose();
   }
@@ -203,24 +182,31 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
     };
   }
 
-  void _scrollToCurrent({bool animate = true}) {
-    if (!_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    if (!position.hasViewportDimension || !position.hasContentDimensions) {
-      return;
-    }
-    final viewport = position.viewportDimension;
+  /// The scroll offset that centres the current page's tile, for a
+  /// [viewport]-long strip scrolling between [min] and [max].
+  double _centredOffset(double viewport, double min, double max) {
     final leading = _leadingInset(_axisDirection(context), viewport);
     // Tile i starts at `leading + i * extent` in scroll coordinates and
     // its visual square is the first `size` of its slot (the spacing
     // trails it in scroll order), so its centre is `size / 2` further.
     final tileCenter =
-        leading + _gallery.currentIndex * _extent + _config.size / 2;
-    final desired = (tileCenter - viewport / 2).clamp(
+        leading + _gallery.controller.currentIndex * _extent + _config.size / 2;
+    return (tileCenter - viewport / 2).clamp(min, max);
+  }
+
+  /// Animates the current page's tile to the centre.
+  void _scrollToCurrent() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (!position.hasViewportDimension || !position.hasContentDimensions) {
+      return;
+    }
+    final desired = _centredOffset(
+      position.viewportDimension,
       position.minScrollExtent,
       position.maxScrollExtent,
     );
-    if (!animate || MediaQuery.maybeDisableAnimationsOf(context) == true) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
       _scrollController.jumpTo(desired);
     } else {
       unawaited(
@@ -240,8 +226,9 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     final userDirection = _scrollController.position.userScrollDirection;
+    final scrub = _scrub;
     switch (notification) {
-      case ScrollStartNotification(:final dragDetails) when !_userScrolling:
+      case ScrollStartNotification(:final dragDetails) when scrub == null:
         // Only the user's own input scrubs: a drag, or a mouse wheel,
         // which turns the position's user scroll direction before its
         // scroll starts. The strip's own jumpTo / animateTo, and
@@ -250,47 +237,34 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
         if (dragDetails == null && userDirection == ScrollDirection.idle) {
           break;
         }
-        _userScrolling = true;
-        _lastScrubbed = null;
-        _changedElsewhere = false;
-      case ScrollUpdateNotification() when _userScrolling:
-        if (!_changedElsewhere) _scrub(_centredIndex(notification.metrics));
+        _scrub = _internals.beginScrub();
+      case ScrollUpdateNotification() when scrub != null:
+        scrub.jumpTo(_centredIndex(notification.metrics));
       case UserScrollNotification(direction: ScrollDirection.idle)
-          when _userScrolling:
+          when scrub != null:
         // The position stopped moving for the user: after a drag's
         // coast, after a wheel notch's snap.
-        _endUserScroll(notification.metrics);
+        _endScrub(scrub, notification.metrics);
       case ScrollEndNotification()
-          when _userScrolling && userDirection == ScrollDirection.idle:
+          when scrub != null && userDirection == ScrollDirection.idle:
         // A drag that never moved the strip never left idle.
-        _endUserScroll(notification.metrics);
+        _endScrub(scrub, notification.metrics);
       default:
         break;
     }
     return false;
   }
 
-  void _endUserScroll(ScrollMetrics metrics) {
-    _userScrolling = false;
-    if (!_changedElsewhere) _scrub(_centredIndex(metrics));
-    _internals.endScrub();
-    if (_changedElsewhere) {
-      // Someone else turned the page mid-scrub; keep their page and
-      // bring its tile back to the centre once this frame has laid the
-      // strip out.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_userScrolling) _scrollToCurrent();
-      });
-    }
-  }
-
-  void _scrub(int index) {
-    if (_internals.scrubTo(index)) {
-      _lastScrubbed = index;
+  void _endScrub(GalleryScrub scrub, ScrollMetrics metrics) {
+    _scrub = null;
+    if (scrub.isActive) {
+      scrub
+        ..jumpTo(_centredIndex(metrics))
+        ..end();
     } else {
-      // Another navigation ended the scrub before this widget was
-      // rebuilt with its page.
-      _changedElsewhere = true;
+      // Someone else turned the page mid-scrub; keep their page and
+      // bring its tile back to the centre.
+      _scrollToCurrent();
     }
   }
 
@@ -333,7 +307,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   Widget build(BuildContext context) {
     final cfg = _config;
     final gallery = _gallery;
-    final internals = _internals;
+    final itemBuilder = _internals.itemBuilder;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final direction = _axisDirection(context);
     final tileSpacing = _tileSpacing(direction);
@@ -351,7 +325,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       itemBuilder: (context, i) => _ThumbnailTile(
         key: ViewfinderKeys.thumbnail(i),
         config: cfg,
-        item: internals.itemAt(i),
+        item: itemBuilder(context, i),
         index: i,
         selected: i == gallery.currentIndex,
         dpr: dpr,
@@ -438,7 +412,7 @@ class _SnapToExtentPhysics extends ScrollPhysics {
       return super.createBallisticSimulation(position, velocity);
     }
     final tolerance = toleranceFor(position);
-    final landing = _landing(position, velocity, tolerance);
+    final landing = _landing(position, velocity);
     final target = ((landing / extent).round() * extent).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
@@ -456,21 +430,79 @@ class _SnapToExtentPhysics extends ScrollPhysics {
     );
   }
 
-  /// Where the platform's own ballistic simulation would come to rest.
-  double _landing(
-    ScrollMetrics position,
-    double velocity,
-    Tolerance tolerance,
-  ) {
-    if (velocity.abs() < tolerance.velocity) return position.pixels;
-    final simulation = parent?.createBallisticSimulation(position, velocity);
-    if (simulation == null) return position.pixels;
-    const step = 1 / 60;
-    var t = 0.0;
-    while (!simulation.isDone(t) && t < 10) {
-      t += step;
+  /// Where the platform's own ballistic simulation would come to rest,
+  /// read as `FixedExtentScrollPhysics` reads it.
+  double _landing(ScrollMetrics position, double velocity) =>
+      super.createBallisticSimulation(position, velocity)?.x(double.infinity) ??
+      position.pixels;
+}
+
+/// The strip's scroll controller: its positions centre the current tile
+/// as they are laid out, as a `TabBar`'s scroll positions do.
+class _StripScrollController extends ScrollController {
+  _StripScrollController(this._strip);
+
+  final _ViewfinderThumbnailStripState _strip;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _StripScrollPosition(
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+    strip: _strip,
+  );
+}
+
+/// Starts with the current tile centred, and centres it again at the
+/// layout after [markNeedsCentring], by correcting its pixels once the
+/// viewport and the scroll limits are known.
+class _StripScrollPosition extends ScrollPositionWithSingleContext {
+  _StripScrollPosition({
+    required super.physics,
+    required super.context,
+    required ScrollPosition? oldPosition,
+    required this.strip,
+  }) : // The list's viewport lays its slivers out from the pixels before
+       // it applies the content dimensions; start at the scroll origin.
+       super(initialPixels: 0, oldPosition: oldPosition) {
+    // The Scrollable makes a new position when its dependencies change;
+    // it carries on from the old one.
+    if (oldPosition case final _StripScrollPosition old) {
+      _needsCentring = old._needsCentring;
     }
-    return simulation.x(t);
+  }
+
+  final _ViewfinderThumbnailStripState strip;
+
+  // The position is centred at least once.
+  bool _needsCentring = true;
+
+  void markNeedsCentring() => _needsCentring = true;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    var result = true;
+    if (_needsCentring) {
+      // Until the viewport has a length, keep centring at each layout: a
+      // strip first laid out with none would otherwise keep that
+      // offset.
+      if (viewportDimension != 0) _needsCentring = false;
+      final centred = strip._centredOffset(
+        viewportDimension,
+        minScrollExtent,
+        maxScrollExtent,
+      );
+      if (centred != pixels) {
+        correctPixels(centred);
+        result = false;
+      }
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent) &&
+        result;
   }
 }
 

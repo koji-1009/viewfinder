@@ -817,11 +817,11 @@ void main() {
       expect(internalsOf(tester), isNot(before));
     });
 
-    testWidgets('scrubTo jumps without animating and reports the page', (
+    testWidgets('a scrub jumps without animating and reports the page', (
       tester,
     ) async {
       await tester.pumpWidget(gallery());
-      internalsOf(tester).scrubTo(4);
+      internalsOf(tester).beginScrub().jumpTo(4);
       await tester.pump();
       expect(controller.currentIndex, 4);
       expect(changes, [4]);
@@ -832,7 +832,7 @@ void main() {
     });
 
     testWidgets('a gallery moved to a new parent (GlobalKey) still takes '
-        'scrubs', (tester) async {
+        'scrubs and controller calls', (tester) async {
       final key = GlobalKey();
       await tester.pumpWidget(gallery(key: key));
       // A different parent widget type: the framework deactivates the
@@ -843,30 +843,32 @@ void main() {
           wrap: (g) => ColoredBox(color: const Color(0x00000000), child: g),
         ),
       );
-      internalsOf(tester).scrubTo(4);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(4);
       await tester.pump();
       expect(controller.currentIndex, 4);
-      internalsOf(tester).endScrub();
+      scrub.end();
       await tester.pump();
+      controller.jumpTo(2);
+      await tester.pump();
+      expect(controller.currentIndex, 2);
     });
 
-    testWidgets('precache and the announcement wait for endScrub', (
-      tester,
-    ) async {
+    testWidgets('precache and the announcement wait for the end of the '
+        'scrub', (tester) async {
       await tester.pumpWidget(gallery());
       tester.takeAnnouncements();
       resolved.clear();
 
-      internalsOf(tester).scrubTo(3);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
       await tester.pump();
-      internalsOf(tester).scrubTo(5);
+      scrub.jumpTo(5);
       await tester.pump();
       expect(resolved, containsAll([3, 5]));
       expect(resolved, isNot(contains(4)));
       expect(resolved, isNot(contains(6)));
       expect(tester.takeAnnouncements(), isEmpty);
 
-      internalsOf(tester).endScrub();
+      scrub.end();
       await tester.pump();
       expect(resolved, containsAll([4, 6]));
       final announcements = tester.takeAnnouncements();
@@ -874,16 +876,15 @@ void main() {
       expect(announcements.single.message, 'Photo 6 of 10');
     });
 
-    testWidgets('endScrub stays silent when the scrub returns to its start', (
-      tester,
-    ) async {
+    testWidgets('the end of a scrub stays silent when the scrub returns to '
+        'its start', (tester) async {
       await tester.pumpWidget(gallery());
       tester.takeAnnouncements();
-      internalsOf(tester).scrubTo(3);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
       await tester.pump();
-      internalsOf(tester).scrubTo(0);
+      scrub.jumpTo(0);
       await tester.pump();
-      internalsOf(tester).endScrub();
+      scrub.end();
       await tester.pump();
       expect(tester.takeAnnouncements(), isEmpty);
     });
@@ -891,34 +892,47 @@ void main() {
     testWidgets('a navigation that is not a scrub ends a scrub the bar '
         'never ended', (tester) async {
       await tester.pumpWidget(gallery());
-      internalsOf(tester).scrubTo(3);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
       await tester.pump();
       resolved.clear();
       controller.jumpTo(6);
+      expect(scrub.isActive, isFalse);
       await tester.pump();
       expect(resolved, containsAll([5, 7]));
     });
 
-    testWidgets('a scrub ended by another navigation refuses scrubTo until '
-        'the bar calls endScrub', (tester) async {
+    testWidgets('a scrub ended by another navigation does nothing more; a '
+        'new scrub acts', (tester) async {
       await tester.pumpWidget(gallery());
-      expect(internalsOf(tester).scrubTo(3), isTrue);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
       await tester.pump();
       controller.jumpTo(6);
       // Before the strip rebuilds with the new page.
-      expect(internalsOf(tester).scrubTo(4), isFalse);
+      scrub.jumpTo(4);
       await tester.pump();
-      expect(internalsOf(tester).scrubTo(4), isFalse);
+      scrub.jumpTo(4);
       await tester.pump();
       expect(controller.currentIndex, 6);
       tester.takeAnnouncements();
-      internalsOf(tester).endScrub();
+      scrub.end();
       await tester.pump();
       // The navigation that ended the scrub already announced its page.
       expect(tester.takeAnnouncements(), isEmpty);
-      expect(internalsOf(tester).scrubTo(4), isTrue);
+      final next = internalsOf(tester).beginScrub()..jumpTo(4);
+      expect(next.isActive, isTrue);
       await tester.pump();
       expect(controller.currentIndex, 4);
+    });
+
+    testWidgets('a newer scrub replaces the one in progress', (tester) async {
+      await tester.pumpWidget(gallery());
+      final first = internalsOf(tester).beginScrub();
+      final second = internalsOf(tester).beginScrub();
+      expect(first.isActive, isFalse);
+      expect(second.isActive, isTrue);
+      first.jumpTo(3);
+      await tester.pump();
+      expect(controller.currentIndex, 0);
     });
 
     for (final (name, navigate)
@@ -941,50 +955,48 @@ void main() {
             },
           ),
         ]) {
-      testWidgets('$name ends a scrub, and refuses the scrub until endScrub', (
-        tester,
-      ) async {
+      testWidgets('$name ends a scrub', (tester) async {
         await tester.pumpWidget(
           gallery(mouseWheelBehavior: ViewfinderMouseWheelBehavior.paging),
         );
-        internalsOf(tester).scrubTo(3);
+        final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
         await tester.pump();
         resolved.clear();
         await navigate(tester);
         await tester.pumpAndSettle();
         expect(controller.currentIndex, 4);
         expect(resolved, containsAll([3, 5]));
-        expect(internalsOf(tester).scrubTo(1), isFalse);
+        expect(scrub.isActive, isFalse);
       });
     }
 
-    testWidgets('endScrub precaches and announces at once, without waiting '
-        'for a frame', (tester) async {
+    testWidgets('the end of a scrub precaches and announces at once, '
+        'without waiting for a frame', (tester) async {
       await tester.pumpWidget(gallery());
-      internalsOf(tester).scrubTo(3);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
       await tester.pumpAndSettle();
       tester.takeAnnouncements();
       resolved.clear();
-      internalsOf(tester).endScrub();
+      scrub.end();
       expect(resolved, containsAll([2, 4]));
       expect(tester.takeAnnouncements().single.message, 'Photo 4 of 10');
     });
 
-    testWidgets('scrubTo the current page stops a page turn in flight', (
+    testWidgets('a scrub to the current page stops a page turn in flight', (
       tester,
     ) async {
       await tester.pumpWidget(gallery());
       controller.animateTo(8);
-      internalsOf(tester).scrubTo(0);
+      internalsOf(tester).beginScrub().jumpTo(0);
       await tester.pumpAndSettle();
       expect(controller.currentIndex, 0);
     });
 
-    testWidgets('a strip leaving the tree mid-scrub cannot scrub the gallery '
-        'that is leaving with it', (tester) async {
+    testWidgets('a gallery leaving the tree ends its scrub and detaches its '
+        'controller', (tester) async {
       final key = GlobalKey();
       await tester.pumpWidget(gallery(key: key));
-      final stale = internalsOf(tester);
+      final scrub = internalsOf(tester).beginScrub();
       // Reparenting deactivates the gallery for the rest of this build.
       await tester.pumpWidget(
         gallery(
@@ -993,9 +1005,11 @@ void main() {
             color: const Color(0x00000000),
             child: Builder(
               builder: (context) {
-                // Runs while the gallery is deactivated: the call
-                // refuses and does not touch the inactive element.
-                expect(stale.scrubTo(4), isFalse);
+                // Runs while the gallery is deactivated: neither call
+                // touches the inactive element.
+                expect(scrub.isActive, isFalse);
+                scrub.jumpTo(4);
+                controller.jumpTo(4);
                 return g;
               },
             ),
@@ -1010,49 +1024,50 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(gallery());
-      internalsOf(tester).scrubTo(3);
+      final scrub = internalsOf(tester).beginScrub()..jumpTo(3);
       await tester.pump();
       resolved.clear();
       await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
       await tester.pumpAndSettle();
       expect(controller.currentIndex, 4);
       expect(resolved, containsAll([3, 5]));
+      expect(scrub.isActive, isFalse);
     });
 
-    testWidgets('a strip ending its scrub while the gallery unmounts does '
+    testWidgets('a bar ending its scrub while the gallery unmounts does '
         'not throw', (tester) async {
       await tester.pumpWidget(gallery(bar: (g) => _EndScrubOnDispose(g)));
-      internalsOf(tester).scrubTo(3);
+      await tester.tap(find.byKey(const Key('scrub')));
       await tester.pump();
+      expect(controller.currentIndex, 3);
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('loop: scrubTo travels the short way round', (tester) async {
+    testWidgets('loop: a scrub travels the short way round', (tester) async {
       await tester.pumpWidget(gallery(loop: true, itemCount: 6));
       final page = tester.widget<PageView>(find.byType(PageView)).controller!;
       final start = page.page!;
-      internalsOf(tester).scrubTo(5);
+      internalsOf(tester).beginScrub().jumpTo(5);
       await tester.pump();
       expect(page.page, start - 1);
       expect(controller.currentIndex, 5);
     });
 
-    testWidgets('scrubTo keeps the chrome up while the scrub lasts', (
-      tester,
-    ) async {
+    testWidgets('a scrub keeps the chrome up while it lasts', (tester) async {
       final chrome = ViewfinderChromeController(
         autoHideAfter: const Duration(seconds: 1),
       );
       addTearDown(chrome.dispose);
       await tester.pumpWidget(gallery(chrome: chrome));
+      final scrub = internalsOf(tester).beginScrub();
       for (var i = 0; i < 5; i++) {
-        internalsOf(tester).scrubTo(1);
+        scrub.jumpTo(1);
         await tester.pump(const Duration(milliseconds: 600));
       }
       expect(chrome.visible, isTrue);
-      internalsOf(tester).endScrub();
+      scrub.end();
       await tester.pump(const Duration(milliseconds: 1100));
       expect(chrome.visible, isFalse);
     });
@@ -1061,6 +1076,44 @@ void main() {
   // -------------------------------------------------------------------
   // ViewfinderThumbnailStrip
   // -------------------------------------------------------------------
+
+  testWidgets('a free strip keeps where the user scrolled it when its '
+      'scrollable makes a new position', (tester) async {
+    final ratio = ValueNotifier<double>(1);
+    addTearDown(ratio.dispose);
+    await tester.pumpWidget(
+      ValueListenableBuilder<double>(
+        valueListenable: ratio,
+        child: _app(
+          const Viewfinder(
+            itemCount: 30,
+            thumbnails: ViewfinderThumbnails(safeArea: false),
+            itemBuilder: _childItem,
+          ),
+        ),
+        builder: (context, dpr, child) => MediaQuery(
+          data: MediaQueryData(
+            size: const Size(800, 600),
+            devicePixelRatio: dpr,
+          ),
+          child: child!,
+        ),
+      ),
+    );
+    await tester.drag(
+      find.byType(ViewfinderThumbnailStrip),
+      const Offset(-300, 0),
+    );
+    await tester.pumpAndSettle();
+    final scrolled = _stripPosition(tester);
+    expect(scrolled.pixels, greaterThan(0));
+    // The Scrollable depends on the device pixel ratio: a new one makes
+    // it create a new position.
+    ratio.value = 2;
+    await tester.pump();
+    expect(_stripPosition(tester), isNot(same(scrolled)));
+    expect(_stripPosition(tester).pixels, scrolled.pixels);
+  });
 
   testWidgets('a strip in a left bar lays out vertically whatever its config '
       'position says', (tester) async {
@@ -1278,6 +1331,88 @@ void main() {
       await tester.pumpAndSettle();
       expect(_stripPosition(tester).pixels, closeTo(19 * _extent, 0.5));
       expect(_tileCenter(tester, 19).dx, closeTo(400, 0.5));
+    });
+
+    testWidgets('the current tile is centred in the first frame', (
+      tester,
+    ) async {
+      controller = ViewfinderController(initialIndex: 10);
+      await tester.pumpWidget(gallery());
+      expect(_stripPosition(tester).pixels, closeTo(10 * _extent, 0.5));
+    });
+
+    testWidgets('a strip first laid out with no length centres the current '
+        'tile once it has one', (tester) async {
+      controller = ViewfinderController(initialIndex: 10);
+      final width = ValueNotifier<double>(0);
+      addTearDown(width.dispose);
+      await tester.pumpWidget(
+        ValueListenableBuilder<double>(
+          valueListenable: width,
+          child: gallery(),
+          builder: (context, w, child) => Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: w, child: child),
+          ),
+        ),
+      );
+      width.value = 800;
+      await tester.pump();
+      expect(_tileCenter(tester, 10).dx, closeTo(400, 0.5));
+    });
+
+    testWidgets('with animations disabled the strip jumps to a new page', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(800, 600),
+            disableAnimations: true,
+          ),
+          child: gallery(),
+        ),
+      );
+      controller.jumpTo(10);
+      await tester.pump();
+      expect(_stripPosition(tester).pixels, closeTo(10 * _extent, 0.5));
+    });
+
+    testWidgets('the strip follows a controller swapped into the gallery', (
+      tester,
+    ) async {
+      await tester.pumpWidget(gallery());
+      controller = ViewfinderController();
+      await tester.pumpWidget(gallery());
+      controller.jumpTo(7);
+      await tester.pumpAndSettle();
+      expect(_stripPosition(tester).pixels, closeTo(7 * _extent, 0.5));
+    });
+
+    testWidgets('the strip calls itemBuilder with each tile its own context', (
+      tester,
+    ) async {
+      final inStrip = <bool>[];
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 3,
+            thumbnails: const ViewfinderThumbnails(),
+            itemBuilder: (context, i) {
+              inStrip.add(
+                context
+                        .findAncestorWidgetOfExactType<
+                          ViewfinderThumbnailStrip
+                        >() !=
+                    null,
+              );
+              return _childItem(context, i);
+            },
+          ),
+        ),
+      );
+      // The pages get the gallery's own context, the tiles their own.
+      expect(inStrip, containsAll([true, false]));
     });
 
     testWidgets('dragging by n tiles selects page n and centres its tile', (
@@ -1839,7 +1974,8 @@ class _LifecycleProbeState extends State<_LifecycleProbe> {
   Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-/// A bar that ends its scrub when it is disposed, as the strip does.
+/// A bar that starts a scrub to page 3 when tapped, and ends its scrub
+/// when it is disposed, as the strip does.
 class _EndScrubOnDispose extends StatefulWidget {
   const _EndScrubOnDispose(this.internals);
 
@@ -1850,14 +1986,21 @@ class _EndScrubOnDispose extends StatefulWidget {
 }
 
 class _EndScrubOnDisposeState extends State<_EndScrubOnDispose> {
+  GalleryScrub? _scrub;
+
   @override
   void dispose() {
-    widget.internals.endScrub();
+    _scrub?.end();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox(height: 40);
+  Widget build(BuildContext context) => GestureDetector(
+    key: const Key('scrub'),
+    behavior: HitTestBehavior.opaque,
+    onTap: () => _scrub = widget.internals.beginScrub()..jumpTo(3),
+    child: const SizedBox(height: 40),
+  );
 }
 
 /// Calls [onBuild] with its context on every build.

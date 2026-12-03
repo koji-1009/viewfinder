@@ -7,32 +7,17 @@ import 'package:viewfinder/src/thumbnails.dart';
 /// controllers.
 @immutable
 final class GalleryInternals {
-  const GalleryInternals({
-    required this.itemBuilder,
-    required this.itemContext,
-    required this.scrubTo,
-    required this.endScrub,
-  });
+  const GalleryInternals({required this.itemBuilder, required this.beginScrub});
 
-  /// The gallery's `Viewfinder.itemBuilder`.
+  /// The gallery's `Viewfinder.itemBuilder`. The strip calls it with
+  /// each tile's own context.
   final ViewfinderItem Function(BuildContext context, int index) itemBuilder;
 
-  /// The context the gallery calls [itemBuilder] with: its own.
-  final BuildContext itemContext;
+  /// Starts a scrub: the user scrolls the strip, and the gallery shows
+  /// the page under its centre at once. See [GalleryScrub].
+  final GalleryScrub Function() beginScrub;
 
-  /// The item the gallery shows at a logical index.
-  ViewfinderItem itemAt(int index) => itemBuilder(itemContext, index);
-
-  /// Shows a page at once while the user scrubs the strip; adjacent
-  /// precaching and the page announcement wait for [endScrub]. Returns
-  /// `false`, doing nothing, while the gallery is leaving the tree and
-  /// once another navigation has ended the scrub — until [endScrub].
-  final bool Function(int index) scrubTo;
-
-  /// Ends the scrub: precaches around its page and announces it.
-  final VoidCallback endScrub;
-
-  Object get _props => (itemBuilder, itemContext, scrubTo, endScrub);
+  Object get _props => (itemBuilder, beginScrub);
 
   @override
   bool operator ==(Object other) =>
@@ -41,6 +26,22 @@ final class GalleryInternals {
 
   @override
   int get hashCode => _props.hashCode;
+}
+
+/// A scrub in progress, from [GalleryInternals.beginScrub], as a
+/// `Drag` is for a scroll position: the gallery ends it when it
+/// navigates some other way, starts a newer scrub, or leaves the tree,
+/// and from then on it does nothing.
+abstract interface class GalleryScrub {
+  /// Whether the scrub still acts on the gallery.
+  bool get isActive;
+
+  /// Shows the page at [index] at once. Adjacent precaching and the page
+  /// announcement wait for [end].
+  void jumpTo(int index);
+
+  /// Ends the scrub: precaches around its page and announces it.
+  void end();
 }
 
 /// Provides [GalleryInternals] below a gallery.

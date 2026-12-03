@@ -332,6 +332,10 @@ class Viewfinder extends StatefulWidget {
   final int itemCount;
 
   /// Builds the [ViewfinderItem] shown at the given page index.
+  ///
+  /// `context` is where the item is used: the gallery's own for its
+  /// pages and their precaching, a tile's for the built-in thumbnail
+  /// strip.
   final ViewfinderItem Function(BuildContext context, int index) itemBuilder;
 
   /// Optional [ViewfinderController] for programmatic page changes
@@ -555,12 +559,12 @@ class Viewfinder extends StatefulWidget {
   State<Viewfinder> createState() => _ViewfinderState();
 
   /// The state of the [Viewfinder] around [context]: for the widgets the
-  /// gallery builds — its pages and their frames, [chromeOverlays], the
+  /// gallery builds — its pages, [chromeOverlays], the
   /// bar in [thumbnailBar], the page indicator. A widget that calls it
   /// rebuilds when the state changes, the current page included.
   ///
-  /// [itemBuilder]'s `context` is the gallery's own, outside it: read
-  /// the state in the widgets the item shows instead.
+  /// For the pages, [itemBuilder] gets the gallery's own `context`,
+  /// outside it: read the state in the widgets the item shows instead.
   ///
   /// Throws when [context] is not inside a [Viewfinder]; see [maybeOf].
   static ViewfinderGalleryData of(BuildContext context) {
@@ -573,8 +577,8 @@ class Viewfinder extends StatefulWidget {
         ),
         ErrorHint(
           'Call it from a widget the gallery builds: a page, a '
-          'pageFrameBuilder, a chromeOverlay, or the thumbnailBar. The '
-          "context itemBuilder receives is the gallery's own, outside it.",
+          'chromeOverlay, or the thumbnailBar. For the pages, itemBuilder '
+          "gets the gallery's own context, outside it.",
         ),
         context.describeElement('The context used was'),
       ]);
@@ -755,17 +759,9 @@ class _ViewfinderState extends State<Viewfinder> {
   Timer? _wheelCooldown;
   // The chrome controller the system-UI sync is currently listening to.
   ViewfinderChromeController? _systemUiChrome;
-  // Scrub bookkeeping (see _scrubTo / _endScrub): while true, page
-  // changes skip adjacent precaching and the page announcement.
-  bool _scrubbing = false;
-  int _scrubStartIndex = 0;
-  // A navigation that is not a scrub ended the bar's scrub; scrubTo
-  // refuses until the bar ends the gesture it was following.
-  bool _scrubRevoked = false;
-  // False from deactivate until activate: navigation from a descendant
-  // (a bar, a page frame, a widget's dispose) must not reach ancestors
-  // (precacheImage, View.of) while the gallery is leaving the tree.
-  bool _active = true;
+  // The bar's scrub in progress (see _beginScrub): while there is one,
+  // page changes skip adjacent precaching and the page announcement.
+  _GalleryScrub? _scrub;
 
   /// How many raw pages the looping pager starts in from 0 — large
   /// enough that swiping backward never reaches the hard 0 boundary
@@ -943,12 +939,17 @@ class _ViewfinderState extends State<Viewfinder> {
   @override
   void activate() {
     super.activate();
-    _active = true;
+    _controller._attach(this);
   }
 
   @override
   void deactivate() {
-    _active = false;
+    // Leaving the tree: navigation from a descendant (a bar, a page
+    // frame, a widget's dispose) must not reach ancestors (precacheImage,
+    // View.of) now. The controller detaches, as in dispose, and the
+    // bar's scrub ends; a GlobalKey move re-attaches in activate.
+    _controller._detach(this);
+    _scrub = null;
     super.deactivate();
   }
 
@@ -1145,16 +1146,16 @@ class _ViewfinderState extends State<Viewfinder> {
     _controller._setIndex(logical);
     if (logicalChanged) {
       widget.onPageChanged?.call(logical);
-      // A scrub announces the page it stops on, once (see _endScrub).
-      if (!_scrubbing) _announcePage(logical);
+      // A scrub announces the page it stops on, once (see _settleScrub).
+      if (_scrub == null) _announcePage(logical);
     }
     _emitScaleState(
       logical,
       _imageControllers[rawIndex]?.scaleState ?? .initial,
     );
     // A fast scrub crosses many pages; precaching around each would
-    // decode images nobody stops on. _endScrub precaches instead.
-    if (!_scrubbing) _precacheAround(logical);
+    // decode images nobody stops on. _settleScrub precaches instead.
+    if (_scrub == null) _precacheAround(logical);
     _pruneLoopControllers();
     _chrome?.bumpAutoHide();
   }
@@ -1175,49 +1176,25 @@ class _ViewfinderState extends State<Viewfinder> {
   int get _navBaseIndex =>
       _navTargetRaw == null ? _currentIndex : _logicalFor(_navTargetRaw!);
 
-  /// Whether navigation may act on the gallery: mounted and not leaving
-  /// the tree.
-  bool get _canNavigate => mounted && _active;
+  /// See [GalleryInternals.beginScrub]. A new scrub replaces the one in
+  /// progress, which stops acting.
+  GalleryScrub _beginScrub() => _scrub = _GalleryScrub(this);
 
-  /// See [GalleryInternals.scrubTo].
-  bool _scrubTo(int index) {
-    if (!_canNavigate || _scrubRevoked) return false;
-    if (!_scrubbing) {
-      _scrubbing = true;
-      _scrubStartIndex = _currentIndex;
-    }
+  /// Shows [index] at once for the scrub in progress.
+  void _scrubJump(int index) {
     _chrome?.bumpAutoHide();
     // Jump even to the current page while a page turn is in flight: the
     // scrub's page wins over the turn's target.
     if (_clampIndex(index) != _currentIndex || _navTargetRaw != null) {
       unawaited(_goTo(index, animate: false, scrub: true));
     }
-    return true;
   }
 
-  /// Ends a scrub in progress because the user or the app navigated
-  /// some other way. The bar's next scrubTo calls are refused, so a
-  /// scroll update the bar sends before it rebuilds — the finger still
-  /// moving, the strip still coasting — cannot turn the page back.
-  void _interruptScrub() {
-    if (!_scrubbing) return;
-    _scrubbing = false;
-    _scrubRevoked = true;
-  }
-
-  /// See [GalleryInternals.endScrub].
-  void _endScrub() {
-    if (_scrubRevoked) {
-      // The navigation that ended the scrub precached and announced
-      // its own page.
-      _scrubRevoked = false;
-      return;
-    }
-    if (!_scrubbing) return;
-    _scrubbing = false;
-    if (!_canNavigate) return;
+  /// The scrub that started on [startIndex] has ended: precache around
+  /// the page it stopped on, and announce that page.
+  void _settleScrub(int startIndex) {
     _precacheAround(_currentIndex);
-    if (_currentIndex != _scrubStartIndex) _announcePage(_currentIndex);
+    if (_currentIndex != startIndex) _announcePage(_currentIndex);
   }
 
   /// The bar slot's content: [Viewfinder.thumbnailBar], or the built-in
@@ -1234,9 +1211,12 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 
   /// Turns to logical [index]. [scrub] marks the jumps a bar makes
-  /// while the user scrubs; any other navigation ends a scrub.
+  /// while the user scrubs; any other navigation ends the scrub, so a
+  /// scroll update the bar sends before it rebuilds — the finger still
+  /// moving, the strip still coasting — cannot turn the page back. The
+  /// navigation precaches and announces its own page.
   Future<void> _goTo(int index, {bool animate = true, bool scrub = false}) {
-    if (!scrub) _interruptScrub();
+    if (!scrub) _scrub = null;
     if (!_pageController.hasClients ||
         !_pageController.position.hasViewportDimension) {
       // The PageView's position gets its dimensions on first layout. A
@@ -1642,7 +1622,7 @@ class _ViewfinderState extends State<Viewfinder> {
         if (notification.depth != 0) return false;
         switch (notification) {
           case ScrollStartNotification(dragDetails: _?):
-            _interruptScrub();
+            _scrub = null;
           case ScrollEndNotification():
             _resetSettledPages();
           default:
@@ -1750,9 +1730,7 @@ class _ViewfinderState extends State<Viewfinder> {
       // the items change (method tear-offs of one object are equal).
       internals: GalleryInternals(
         itemBuilder: widget.itemBuilder,
-        itemContext: context,
-        scrubTo: _scrubTo,
-        endScrub: _endScrub,
+        beginScrub: _beginScrub,
       ),
       child: _GalleryScope(
         data: ViewfinderGalleryData._(
@@ -1817,6 +1795,31 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 }
 
+/// A scrub of a gallery, from [_ViewfinderState._beginScrub]. It acts
+/// while it is the gallery's scrub in progress: another navigation, a
+/// newer scrub, or the gallery leaving the tree ends that.
+final class _GalleryScrub implements GalleryScrub {
+  _GalleryScrub(this._gallery) : _startIndex = _gallery._currentIndex;
+
+  final _ViewfinderState _gallery;
+  final int _startIndex;
+
+  @override
+  bool get isActive => identical(_gallery._scrub, this);
+
+  @override
+  void jumpTo(int index) {
+    if (isActive) _gallery._scrubJump(index);
+  }
+
+  @override
+  void end() {
+    if (!isActive) return;
+    _gallery._scrub = null;
+    _gallery._settleScrub(_startIndex);
+  }
+}
+
 /// Controls a [Viewfinder] and publishes the current page index.
 class ViewfinderController extends ChangeNotifier {
   /// Creates a controller starting at [initialIndex].
@@ -1846,22 +1849,18 @@ class ViewfinderController extends ChangeNotifier {
   /// about.
   void _adoptIndex(int i) => _currentIndex = i;
 
-  /// Jump to [index] without animation. No-op if not attached or while
-  /// the gallery is leaving the tree; issued before the pager's first
-  /// layout, it applies right after it.
+  /// Jump to [index] without animation. No-op if not attached — a
+  /// gallery leaving the tree detaches it; issued before the pager's
+  /// first layout, it applies right after it.
   void jumpTo(int index) {
-    if (_state case final s? when s._canNavigate) {
-      unawaited(s._goTo(index, animate: false));
-    }
+    if (_state case final s?) unawaited(s._goTo(index, animate: false));
   }
 
-  /// Animate to [index]. No-op if not attached or while the gallery is
-  /// leaving the tree; issued before the pager's first layout, it
+  /// Animate to [index]. No-op if not attached — a gallery leaving the
+  /// tree detaches it; issued before the pager's first layout, it
   /// applies right after it.
   void animateTo(int index) {
-    if (_state case final s? when s._canNavigate) {
-      unawaited(s._goTo(index, animate: true));
-    }
+    if (_state case final s?) unawaited(s._goTo(index, animate: true));
   }
 
   /// Reset the current page's zoom if it is zoomed in.
