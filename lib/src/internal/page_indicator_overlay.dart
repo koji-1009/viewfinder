@@ -1,7 +1,6 @@
 import 'package:flutter/widgets.dart';
-
-import '../page_indicator.dart';
-import 'colors.dart' as colors;
+import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/page_indicator.dart';
 
 /// Internal widget that renders the configured indicator.
 ///

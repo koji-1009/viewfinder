@@ -5,26 +5,25 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-
-import 'chrome.dart';
-import 'dismiss.dart';
-import 'hero.dart';
-import 'image.dart';
-import 'initial_scale.dart';
-import 'internal/chrome_fade.dart';
-import 'internal/colors.dart' as colors;
-import 'internal/dismissible.dart';
-import 'internal/keep_alive_page.dart';
-import 'internal/matrix_utils.dart';
-import 'internal/page_indicator_overlay.dart';
-import 'internal/thumbnail_bar.dart';
-import 'internal/thumbnail_frame.dart';
-import 'internal/viewfinder_page.dart';
-import 'item.dart';
-import 'keys.dart';
-import 'page_indicator.dart';
-import 'pan_gate.dart';
-import 'thumbnails.dart';
+import 'package:viewfinder/src/chrome.dart';
+import 'package:viewfinder/src/dismiss.dart';
+import 'package:viewfinder/src/hero.dart';
+import 'package:viewfinder/src/image.dart';
+import 'package:viewfinder/src/initial_scale.dart';
+import 'package:viewfinder/src/internal/chrome_fade.dart';
+import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/dismissible.dart';
+import 'package:viewfinder/src/internal/keep_alive_page.dart';
+import 'package:viewfinder/src/internal/matrix_utils.dart';
+import 'package:viewfinder/src/internal/page_indicator_overlay.dart';
+import 'package:viewfinder/src/internal/thumbnail_bar.dart';
+import 'package:viewfinder/src/internal/thumbnail_frame.dart';
+import 'package:viewfinder/src/internal/viewfinder_page.dart';
+import 'package:viewfinder/src/item.dart';
+import 'package:viewfinder/src/keys.dart';
+import 'package:viewfinder/src/page_indicator.dart';
+import 'package:viewfinder/src/pan_gate.dart';
+import 'package:viewfinder/src/thumbnails.dart';
 
 /// A swipeable gallery of zoomable photos — the main public widget.
 ///
@@ -916,7 +915,7 @@ class _ViewfinderState extends State<Viewfinder> {
     if (widget.precacheAdjacent == 0) return;
     for (var delta = 1; delta <= widget.precacheAdjacent; delta++) {
       for (final i in [index - delta, index + delta]) {
-        int effective = i;
+        var effective = i;
         if (_loopEnabled) {
           effective = _clampIndex(i);
         } else if (i < 0 || i >= widget.itemCount) {
@@ -1268,7 +1267,9 @@ class _ViewfinderState extends State<Viewfinder> {
     // Pans a page keeps for itself: claim while engaged (ancestors
     // accept at hit-slop, before the scale recognizer's pan-slop);
     // compete otherwise so taps/swipes/dismiss resolve normally.
-    final ViewfinderPanVerdict keep = engaged ? .claim : .compete;
+    final keep = engaged
+        ? ViewfinderPanVerdict.claim
+        : ViewfinderPanVerdict.compete;
     // Only gate the axis the PageView scrolls on; the other axis is
     // always the image's own.
     if (axisDirectionToAxis(direction) != widget.pagerAxis) return keep;
@@ -1451,7 +1452,7 @@ class _ViewfinderState extends State<Viewfinder> {
       );
     }
 
-    Widget body = pager;
+    var body = pager;
 
     final overlayChildren = <Widget>[
       if (widget.indicator case final indicator?)

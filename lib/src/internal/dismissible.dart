@@ -1,7 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
-
-import '../dismiss.dart';
+import 'package:viewfinder/src/dismiss.dart';
 
 /// Vertical drag that yields to a pinch: a second pointer arriving
 /// before acceptance rejects the gesture, handing both pointers to

@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
-
-import '../thumbnails.dart';
+import 'package:viewfinder/src/thumbnails.dart';
 
 /// Overlays the [bar] (thumbnail strip) on the edge of the full-bleed
 /// [child] (pager) dictated by [position]. Internal — `Viewfinder` uses

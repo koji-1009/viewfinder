@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:viewfinder/src/internal/dismissible.dart';
 import 'package:viewfinder/src/internal/page_indicator_overlay.dart';
@@ -310,7 +310,7 @@ void main() {
       'attaches new', (tester) async {
     final a = ViewfinderImageController();
     final b = ViewfinderImageController();
-    ViewfinderImageController active = a;
+    var active = a;
     late StateSetter setActive;
     await tester.pumpWidget(
       TestApp(
@@ -349,7 +349,7 @@ void main() {
     tester,
   ) async {
     final controller = ViewfinderImageController();
-    ViewfinderInitialScale scale = const ViewfinderInitialScale.contain();
+    var scale = const ViewfinderInitialScale.contain();
     late StateSetter setScale;
     await tester.pumpWidget(
       TestApp(
@@ -387,7 +387,7 @@ void main() {
       // Distinct providers (different tags) → equality returns false,
       // mirroring real-world swap-in.
       final controller = ViewfinderImageController();
-      ImageProvider current = memoryImage('a');
+      var current = memoryImage('a');
       late StateSetter setImage;
       await tester.pumpWidget(
         TestApp(
@@ -596,7 +596,7 @@ void main() {
   ) async {
     final a = ViewfinderController();
     final b = ViewfinderController();
-    ViewfinderController active = a;
+    var active = a;
     late StateSetter setActive;
     await tester.pumpWidget(
       TestApp(
@@ -628,7 +628,7 @@ void main() {
     tester,
   ) async {
     // Build with 3 items, swap to 1. No crash; remaining controllers stay.
-    int count = 3;
+    var count = 3;
     late StateSetter setCount;
     await tester.pumpWidget(
       TestApp(
@@ -4324,7 +4324,7 @@ void main() {
       'current page', (tester) async {
     final a = ViewfinderController();
     final b = ViewfinderController();
-    ViewfinderController active = a;
+    var active = a;
     late StateSetter setController;
     await tester.pumpWidget(
       TestApp(

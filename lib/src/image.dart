@@ -2,16 +2,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:viewfinder/src/hero.dart';
+import 'package:viewfinder/src/initial_scale.dart';
+import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/hero_shuttle.dart';
+import 'package:viewfinder/src/internal/matrix_utils.dart';
+import 'package:viewfinder/src/internal/zoomable_viewport.dart';
+import 'package:viewfinder/src/pan_gate.dart';
 
-import 'hero.dart';
-import 'initial_scale.dart';
-import 'internal/colors.dart' as colors;
-import 'internal/hero_shuttle.dart';
-import 'internal/matrix_utils.dart';
-import 'internal/zoomable_viewport.dart';
-import 'pan_gate.dart';
-
-export 'internal/zoomable_viewport.dart' show kViewfinderDefaultFlingDrag;
+export 'package:viewfinder/src/internal/zoomable_viewport.dart'
+    show kViewfinderDefaultFlingDrag;
 
 /// Callback fired with the current transformation scale, expressed
 /// relative to the initial scale (`1.0` = the [ViewfinderInitialScale]
@@ -913,7 +913,7 @@ class _ImageBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget content = switch (spec) {
+    var content = switch (spec) {
       ViewfinderProviderImage(
         :final image,
         :final thumbImage,

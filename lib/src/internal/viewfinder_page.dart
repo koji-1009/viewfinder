@@ -1,13 +1,12 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
-
-import '../image.dart';
-import '../initial_scale.dart';
-import '../item.dart';
-import '../pan_gate.dart';
-import 'colors.dart' as colors;
-import 'matrix_utils.dart';
-import 'pager_scope.dart';
+import 'package:viewfinder/src/image.dart';
+import 'package:viewfinder/src/initial_scale.dart';
+import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/matrix_utils.dart';
+import 'package:viewfinder/src/internal/pager_scope.dart';
+import 'package:viewfinder/src/item.dart';
+import 'package:viewfinder/src/pan_gate.dart';
 
 /// One page of a `Viewfinder` gallery.
 ///

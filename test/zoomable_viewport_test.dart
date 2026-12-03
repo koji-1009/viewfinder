@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
 import 'package:viewfinder/src/pan_gate.dart';
@@ -1281,7 +1281,7 @@ void main() {
     testWidgets('viewport resize re-clamps a zoomed, edge-anchored '
         'transform', (tester) async {
       final controller = TransformationController();
-      Size box = const Size(400, 400);
+      var box = const Size(400, 400);
       late StateSetter setBox;
       await tester.pumpWidget(
         TestApp(

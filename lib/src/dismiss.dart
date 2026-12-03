@@ -1,7 +1,6 @@
 import 'package:flutter/widgets.dart';
-
-import 'internal/colors.dart' as colors;
-import 'viewfinder.dart' show Viewfinder;
+import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 
 /// Which axis a drag-to-dismiss gesture is accepted on.
 enum ViewfinderDismissDirection {

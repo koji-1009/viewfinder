@@ -3,10 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
-
-import '../pan_gate.dart';
-import 'matrix_utils.dart';
-import 'pager_scope.dart';
+import 'package:viewfinder/src/internal/matrix_utils.dart';
+import 'package:viewfinder/src/internal/pager_scope.dart';
+import 'package:viewfinder/src/pan_gate.dart';
 
 /// Callback fired when panning hits a boundary.
 ///
@@ -814,7 +813,7 @@ class _ArenaAwareScaleRecognizer extends ScaleGestureRecognizer {
     // Flutter's own convention: strict axis dominance (no weighting);
     // an exact diagonal has no dominant direction — leave the gate
     // armed for the next move instead of latching unresolved.
-    final AxisDirection? dominant = switch (delta) {
+    final dominant = switch (delta) {
       _ when delta.dx.abs() > delta.dy.abs() =>
         delta.dx >= 0 ? AxisDirection.right : AxisDirection.left,
       _ when delta.dy.abs() > delta.dx.abs() =>

@@ -8,17 +8,19 @@ library;
 
 import 'package:flutter/widgets.dart' show PageView, Hero, Image;
 
-export 'src/chrome.dart';
-export 'src/dismiss.dart';
-export 'src/hero.dart';
+export 'package:viewfinder/src/chrome.dart';
+export 'package:viewfinder/src/dismiss.dart';
+export 'package:viewfinder/src/hero.dart';
 // Variant subclasses are public-named within the package so internal
 // renderers can pattern-match across files, but the names are not part
 // of the published API (no verified external use case).
-export 'src/image.dart' hide ViewfinderProviderImage, ViewfinderChildImage;
-export 'src/initial_scale.dart';
-export 'src/item.dart' hide ViewfinderImageItem, ViewfinderChildItem;
-export 'src/keys.dart';
-export 'src/page_indicator.dart';
-export 'src/pan_gate.dart';
-export 'src/thumbnails.dart';
-export 'src/viewfinder.dart';
+export 'package:viewfinder/src/image.dart'
+    hide ViewfinderProviderImage, ViewfinderChildImage;
+export 'package:viewfinder/src/initial_scale.dart';
+export 'package:viewfinder/src/item.dart'
+    hide ViewfinderImageItem, ViewfinderChildItem;
+export 'package:viewfinder/src/keys.dart';
+export 'package:viewfinder/src/page_indicator.dart';
+export 'package:viewfinder/src/pan_gate.dart';
+export 'package:viewfinder/src/thumbnails.dart';
+export 'package:viewfinder/src/viewfinder.dart';
