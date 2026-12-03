@@ -1,4 +1,4 @@
-/// @docImport 'package:viewfinder/src/viewfinder.dart';
+/// @docImport 'package:viewfinder/src/thumbnail_bar.dart';
 library;
 
 import 'dart:async';
@@ -7,11 +7,12 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/gallery_internals.dart';
 import 'package:viewfinder/src/internal/position_axis.dart';
 import 'package:viewfinder/src/item.dart';
 import 'package:viewfinder/src/keys.dart';
-import 'package:viewfinder/src/thumbnail_bar.dart';
 import 'package:viewfinder/src/thumbnails.dart';
+import 'package:viewfinder/src/viewfinder.dart';
 
 /// The built-in thumbnail strip, as a widget.
 ///
@@ -20,32 +21,26 @@ import 'package:viewfinder/src/thumbnails.dart';
 ///
 /// ```dart
 /// Viewfinder(
-///   thumbnailBar: ViewfinderBar(
-///     builder: (context, gallery) => Column(
+///   thumbnailBar: const ViewfinderBar(
+///     child: Column(
 ///       mainAxisSize: MainAxisSize.min,
-///       children: [
-///         Text('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
-///         ViewfinderThumbnailStrip(gallery: gallery),
-///       ],
+///       children: [PageCounter(), ViewfinderThumbnailStrip()],
 ///     ),
 ///   ),
 ///   // ...
 /// )
 /// ```
 ///
-/// The strip lays out along the edge [ViewfinderGalleryHandle.position]
-/// names — [ViewfinderThumbnails.position] only matters to the
-/// [Viewfinder.thumbnails] shorthand.
+/// It shows and drives the [Viewfinder] it is built in, so it must sit
+/// inside one: in the bar slot, or in `chromeOverlays`. Inside the bar
+/// slot it lays out along the slot's edge, [ViewfinderBar.position];
+/// elsewhere along [ViewfinderThumbnails.position].
 class ViewfinderThumbnailStrip extends StatefulWidget {
-  /// Creates a thumbnail strip driving [gallery].
+  /// Creates a thumbnail strip for the gallery it is built in.
   const ViewfinderThumbnailStrip({
     super.key,
-    required this.gallery,
     this.config = const ViewfinderThumbnails(),
   });
-
-  /// The gallery the strip shows and drives.
-  final ViewfinderGalleryHandle gallery;
 
   /// Tile size, spacing, padding, look, and scrubbing behaviour.
   final ViewfinderThumbnails config;
@@ -78,9 +73,21 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   /// strip's own scrub (a key, the controller, a swipe on the pager).
   bool _changedElsewhere = false;
 
+  /// The gallery the strip is built in, as of its latest dependency
+  /// change.
+  ViewfinderGalleryData? _galleryData;
+  GalleryInternals? _galleryInternals;
+
+  /// The edge of the bar slot the strip is in, or null outside one.
+  ViewfinderThumbnailPosition? _slotPosition;
+
+  ViewfinderGalleryData get _gallery => _galleryData!;
+  GalleryInternals get _internals => _galleryInternals!;
+
   ViewfinderThumbnails get _config => widget.config;
 
-  ViewfinderThumbnailPosition get _position => widget.gallery.position;
+  ViewfinderThumbnailPosition get _position =>
+      _slotPosition ?? _config.position;
 
   bool get _isHorizontal => _position.runsHorizontally;
 
@@ -99,34 +106,57 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final old = _galleryData;
+    final oldPosition = _position;
+    _galleryData = Viewfinder.of(context);
+    _galleryInternals = GalleryInternalsScope.maybeOf(context);
+    _slotPosition = BarSlotScope.positionOf(context);
+    if (old == null) return;
+    _onInputsChanged(
+      oldIndex: old.currentIndex,
+      layoutChanged:
+          oldPosition != _position || old.reverse != _gallery.reverse,
+    );
+  }
+
+  @override
   void didUpdateWidget(covariant ViewfinderThumbnailStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final index = widget.gallery.currentIndex;
-    if (_userScrolling && !widget.config.selectOnScroll) {
-      // Scrubbing turned off mid-session: the listener that would see
-      // the session end is gone, so end it now.
-      _userScrolling = false;
-      widget.gallery.endScrub();
-    }
-    if (_userScrolling) {
-      // Don't fight the finger: the strip re-centres once the session
-      // ends. Note a page change the scrub did not make, so the end of
-      // the session does not undo it.
-      if (index != oldWidget.gallery.currentIndex && index != _lastScrubbed) {
-        _changedElsewhere = true;
-      }
-      return;
-    }
     // Only what moves the tiles re-centres the strip at once: a config
     // with a closure (an `itemBuilder`, a `semanticLabelBuilder`) built
     // inline is unequal on every build, and must neither undo where the
     // user scrolled a free strip nor turn page-change animations into
     // jumps.
-    final layoutChanged =
-        _movesTiles(oldWidget.config, widget.config) ||
-        oldWidget.gallery.position != widget.gallery.position ||
-        oldWidget.gallery.reverse != widget.gallery.reverse;
-    if (layoutChanged || oldWidget.gallery.currentIndex != index) {
+    _onInputsChanged(
+      oldIndex: _gallery.currentIndex,
+      layoutChanged:
+          _movesTiles(oldWidget.config, widget.config) ||
+          (_slotPosition == null &&
+              oldWidget.config.position != widget.config.position),
+    );
+  }
+
+  /// Follows a change of page or layout, unless the user is scrolling.
+  void _onInputsChanged({required int oldIndex, required bool layoutChanged}) {
+    final index = _gallery.currentIndex;
+    if (_userScrolling && !_config.selectOnScroll) {
+      // Scrubbing turned off mid-session: the listener that would see
+      // the session end is gone, so end it now.
+      _userScrolling = false;
+      _internals.endScrub();
+    }
+    if (_userScrolling) {
+      // Don't fight the finger: the strip re-centres once the session
+      // ends. Note a page change the scrub did not make, so the end of
+      // the session does not undo it.
+      if (index != oldIndex && index != _lastScrubbed) {
+        _changedElsewhere = true;
+      }
+      return;
+    }
+    if (layoutChanged || oldIndex != index) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_userScrolling) {
           _scrollToCurrent(animate: !layoutChanged);
@@ -144,7 +174,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
 
   @override
   void dispose() {
-    if (_userScrolling) widget.gallery.endScrub();
+    if (_userScrolling) _internals.endScrub();
     _scrollController.dispose();
     super.dispose();
   }
@@ -153,7 +183,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       getAxisDirectionFromAxisReverseAndDirectionality(
         context,
         _isHorizontal ? Axis.horizontal : Axis.vertical,
-        widget.gallery.reverse,
+        _gallery.reverse,
       );
 
   /// Main-axis padding before the first tile when scrubbing: enough to
@@ -193,7 +223,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
     // its visual square is the first `size` of its slot (the spacing
     // trails it in scroll order), so its centre is `size / 2` further.
     final tileCenter =
-        leading + widget.gallery.currentIndex * _extent + _config.size / 2;
+        leading + _gallery.currentIndex * _extent + _config.size / 2;
     final desired = (tileCenter - viewport / 2).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
@@ -218,7 +248,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
 
   int _centredIndex(ScrollMetrics metrics) => (metrics.pixels / _extent)
       .round()
-      .clamp(0, math.max(0, widget.gallery.itemCount - 1));
+      .clamp(0, math.max(0, _gallery.itemCount - 1));
 
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
@@ -237,7 +267,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       case ScrollEndNotification() when _userScrolling:
         _userScrolling = false;
         if (!_changedElsewhere) _scrub(_centredIndex(notification.metrics));
-        widget.gallery.endScrub();
+        _internals.endScrub();
         if (_changedElsewhere) {
           // Someone else turned the page mid-scrub; keep their page and
           // bring its tile back to the centre.
@@ -252,7 +282,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   }
 
   void _scrub(int index) {
-    if (widget.gallery.scrubTo(index)) {
+    if (_internals.scrubTo(index)) {
       _lastScrubbed = index;
     } else {
       // Another navigation ended the scrub before this widget was
@@ -299,7 +329,8 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   @override
   Widget build(BuildContext context) {
     final cfg = _config;
-    final gallery = widget.gallery;
+    final gallery = _gallery;
+    final internals = _internals;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final direction = _axisDirection(context);
     final tileSpacing = _tileSpacing(direction);
@@ -317,12 +348,12 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       itemBuilder: (context, i) => _ThumbnailTile(
         key: ViewfinderKeys.thumbnail(i),
         config: cfg,
-        item: gallery.itemAt(i),
+        item: internals.itemAt(i),
         index: i,
         selected: i == gallery.currentIndex,
         dpr: dpr,
         spacing: tileSpacing,
-        onTap: () => unawaited(gallery.goTo(i)),
+        onTap: () => gallery.controller.animateTo(i),
       ),
     );
 

@@ -1,4 +1,5 @@
 /// @docImport 'package:viewfinder/src/thumbnail_bar.dart';
+/// @docImport 'package:viewfinder/src/thumbnail_strip.dart';
 library;
 
 import 'package:flutter/widgets.dart';
@@ -76,9 +77,10 @@ class ViewfinderThumbnails {
        unselectedOpacity = 0.55,
        errorBuilder = null;
 
-  /// Where the `Viewfinder.thumbnails` shorthand anchors the strip
-  /// relative to the main viewer. A strip placed through
-  /// `Viewfinder.thumbnailBar` follows that bar's
+  /// Where the strip sits relative to the main viewer: the edge the
+  /// `Viewfinder.thumbnails` shorthand anchors it to, and the edge a
+  /// [ViewfinderThumbnailStrip] outside the bar slot lays out for. A
+  /// strip inside a [ViewfinderBar] follows the bar's
   /// [ViewfinderBar.position] instead.
   final ViewfinderThumbnailPosition position;
 
@@ -140,7 +142,9 @@ class ViewfinderThumbnails {
   /// `Viewfinder.onPageChanged` fires as the centred tile changes from
   /// frame to frame; a page skipped within one frame is not reported.
   /// Adjacent-page precaching and the screen-reader page announcement
-  /// wait until the scrub ends (see [ViewfinderGalleryHandle.scrubTo]).
+  /// wait until the scrub ends. (With `Viewfinder.allowImplicitScrolling`
+  /// on, the default, the pager still builds — and so decodes — the
+  /// pages next to each one shown.)
   ///
   /// The main-axis sides of [padding] give way to the padding that lets
   /// the first and last tiles reach the centre; its cross-axis sides
@@ -155,14 +159,8 @@ class ViewfinderThumbnails {
   /// stacked across the strip, for the [position] the
   /// `Viewfinder.thumbnails` shorthand uses. Excludes any safe-area
   /// inset.
-  double get crossExtent => crossExtentAt(position);
-
-  /// Strip thickness on its cross axis when the strip sits at
-  /// [position]: tile [size] plus the padding stacked across the strip.
-  /// Excludes any safe-area inset.
-  double crossExtentAt(ViewfinderThumbnailPosition position) =>
-      size +
-      (position.runsHorizontally ? padding.vertical : padding.horizontal);
+  double get crossExtent =>
+      size + (isHorizontal ? padding.vertical : padding.horizontal);
 
   /// Identity tuple backing [==] and [hashCode] — one field list
   /// instead of two parallel ones (records compare and hash

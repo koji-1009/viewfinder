@@ -4,15 +4,16 @@
 
 ### API additions
 
-* `Viewfinder.thumbnailBar` takes a `ViewfinderBar`: a widget of your own in the thumbnail strip's slot, built from a `ViewfinderGalleryHandle` (page count, current page, `goTo` / `scrubTo` / `endScrub`). The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome.
-* `ViewfinderThumbnailStrip` — the built-in strip as a public widget, for composing it inside a `ViewfinderBar`.
+* `Viewfinder.of(context)` / `Viewfinder.maybeOf(context)` — the gallery's state (`ViewfinderGalleryData`: its controller and chrome controller, page count, current page, `loop`, `reverse`, pager axis, bar edge) for any widget the gallery builds: a page, `chromeOverlays`, the bar. Page content reading it builds during a Hero flight too.
+* `Viewfinder.thumbnailBar` takes a `ViewfinderBar`: a widget of your own in the thumbnail strip's slot. The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome.
+* `ViewfinderThumbnailStrip` — the built-in strip as a public widget, for composing it inside a `ViewfinderBar` or placing it in `chromeOverlays`.
 * `ViewfinderThumbnails.selectOnScroll` — scrub through the gallery with the strip: it snaps a tile to its centre and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls it.
-* `ViewfinderThumbnails.crossExtentAt(position)`.
 
 ### Bug fixes
 
 * Under `reverse: true` or an RTL `Directionality`, the thumbnail strip centred the selected tile off by the tile spacing, and with asymmetric `padding` under RTL it used the wrong side's inset. The spacing now trails each tile in scroll order and the leading inset follows the scroll direction; the default LTR layout is unchanged.
 * Turning `thumbnails` (or the page indicator / `chromeOverlays`) on or off at runtime no longer recreates the pager, which jumped back to the first page while `ViewfinderController.currentIndex` kept the old one. Turning `thumbnails` on or off no longer recreates the `chromeOverlays` either, which lost their state.
+* `ViewfinderController.jumpTo` / `animateTo` called while the gallery leaves the tree (from a descendant's `dispose`, say) no longer throw; they do nothing.
 * With `ViewfinderThumbnails(safeArea: false)`, `chromeOverlays` no longer keep the bar edge's safe-area inset in their `MediaQuery`: the inset is reduced by the bar's thickness, so an overlay's own `SafeArea` clears only the part of the inset the bar leaves uncovered.
 
 ### Other

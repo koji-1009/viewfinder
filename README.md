@@ -184,23 +184,41 @@ Viewfinder.images(
 )
 ```
 
-`thumbnailBar: ViewfinderBar(builder: ...)` puts a widget of your own in the strip's slot. The builder gets a `ViewfinderGalleryHandle`: the page count, the current page, and `goTo` / `scrubTo` / `endScrub` to drive the gallery. The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome. `ViewfinderThumbnailStrip` is the built-in strip as a widget, to combine with other widgets in the slot:
+`thumbnailBar: ViewfinderBar(child: ...)` puts a widget of your own in the strip's slot. The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome. `ViewfinderThumbnailStrip` is the built-in strip as a widget, to combine with other widgets in the slot (or to place in `chromeOverlays`):
 
 ```dart
 Viewfinder(
   itemCount: photos.length,
   itemBuilder: (context, i) => ViewfinderItem(image: photos[i]),
-  thumbnailBar: ViewfinderBar(
-    builder: (context, gallery) => Column(
+  thumbnailBar: const ViewfinderBar(
+    child: Column(
       mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
-        ViewfinderThumbnailStrip(gallery: gallery),
-      ],
+      children: [PageCounter(), ViewfinderThumbnailStrip()],
     ),
   ),
 )
 ```
+
+### Gallery state from context
+
+Anything the gallery builds — a page, a `pageFrameBuilder`, `chromeOverlays`, the bar — reads the gallery's state with `Viewfinder.of(context)` and rebuilds when it changes: the page count, the current page, `loop`, `reverse`, the pager axis, the bar's edge, the gallery's `ViewfinderController` (the app's, or the gallery's own) and its `chromeController`. A bar or overlay of your own turns the page through that controller, as the app would — the turn precaches the pages around the new one and announces it to screen readers — and calls `chromeController?.bumpAutoHide()` while the user handles it so the chrome stays up:
+
+```dart
+class PageCounter extends StatelessWidget {
+  const PageCounter({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final gallery = Viewfinder.of(context);
+    return GestureDetector(
+      onTap: () => gallery.controller.animateTo(0),
+      child: Text('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
+    );
+  }
+}
+```
+
+`itemBuilder`'s `context` is the gallery's own, outside it: read the state in the widgets the item shows. Scrubbing with jumps of your own announces every page the bar crosses; turn `announcePageChanges` off while it lasts if that is too chatty.
 
 ## Page indicator
 

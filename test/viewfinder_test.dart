@@ -2199,13 +2199,14 @@ void main() {
   ) async {
     RectTween rectTween(Rect? begin, Rect? end) =>
         RectTween(begin: begin, end: end);
+    const shuttleContent = SizedBox.shrink(key: Key('shuttle'));
     Widget shuttle(
       BuildContext _,
       Animation<double> _,
       HeroFlightDirection _,
       BuildContext _,
       BuildContext _,
-    ) => const SizedBox.shrink();
+    ) => shuttleContent;
     Widget placeholder(BuildContext _, Size _, Widget child) => child;
 
     await tester.pumpWidget(
@@ -2229,9 +2230,62 @@ void main() {
     final hero = tester.widget<Hero>(find.byType(Hero));
     expect(hero.tag, 'tag');
     expect(hero.createRectTween, same(rectTween));
-    expect(hero.flightShuttleBuilder, same(shuttle));
+    // Wrapped so the shuttle gets the gallery's scopes; outside a gallery
+    // there are none, and the app's shuttle comes back as built.
+    final heroContext = tester.element(find.byType(Hero));
+    expect(
+      hero.flightShuttleBuilder!(
+        heroContext,
+        kAlwaysCompleteAnimation,
+        HeroFlightDirection.push,
+        heroContext,
+        heroContext,
+      ),
+      same(shuttleContent),
+    );
     expect(hero.placeholderBuilder, same(placeholder));
     expect(hero.transitionOnUserGestures, isTrue);
+  });
+
+  testWidgets("a child page's default shuttle flies the destination hero's "
+      'child, as Flutter\'s default does', (tester) async {
+    await tester.pumpWidget(
+      const TestApp(
+        home: TestScaffold(
+          body: ViewfinderImage.child(
+            contentKey: 0,
+            hero: ViewfinderHero('tag'),
+            child: SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+    final heroContext = tester.element(find.byType(Hero));
+    final hero = heroContext.widget as Hero;
+    // A side without a MediaQuery: the child as is.
+    expect(
+      hero.flightShuttleBuilder!(
+        heroContext,
+        kAlwaysCompleteAnimation,
+        HeroFlightDirection.push,
+        tester.binding.rootElement!,
+        heroContext,
+      ),
+      same(hero.child),
+    );
+    // Both sides have one: the padding tweens, in either direction.
+    for (final direction in HeroFlightDirection.values) {
+      expect(
+        hero.flightShuttleBuilder!(
+          heroContext,
+          kAlwaysCompleteAnimation,
+          direction,
+          heroContext,
+          heroContext,
+        ),
+        isA<AnimatedBuilder>(),
+      );
+    }
   });
 
   testWidgets('ViewfinderImage onTapUp / onTapDown carry tap details', (
