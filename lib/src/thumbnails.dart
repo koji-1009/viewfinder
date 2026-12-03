@@ -18,13 +18,18 @@ enum ViewfinderThumbnailPosition {
 }
 
 /// Signature for fully custom thumbnail builders.
-typedef ViewfinderThumbnailItemBuilder =
-    Widget Function(BuildContext context, int index, bool selected);
+typedef ViewfinderThumbnailItemBuilder = Widget Function(
+  BuildContext context,
+  int index,
+  bool selected,
+);
 
 /// Builds the screen-reader label for a thumbnail tile. See
 /// [ViewfinderThumbnails.semanticLabelBuilder].
-typedef ViewfinderThumbnailSemanticLabelBuilder =
-    String Function(int index, bool selected);
+typedef ViewfinderThumbnailSemanticLabelBuilder = String Function(
+  int index,
+  bool selected,
+);
 
 /// Configures the optional thumbnail strip shown alongside a [Viewfinder].
 @immutable

@@ -563,13 +563,17 @@ enum ViewfinderMouseWheelBehavior {
 
 /// Callback signature for [Viewfinder.onScaleStateChanged]: the current
 /// page's index and its new [ViewfinderScaleState].
-typedef ViewfinderScaleStateChanged =
-    void Function(int index, ViewfinderScaleState state);
+typedef ViewfinderScaleStateChanged = void Function(
+  int index,
+  ViewfinderScaleState state,
+);
 
 /// Builds the message announced to screen readers when the page
 /// changes. See [Viewfinder.pageAnnouncementBuilder].
-typedef ViewfinderPageAnnouncementBuilder =
-    String Function(int index, int itemCount);
+typedef ViewfinderPageAnnouncementBuilder = String Function(
+  int index,
+  int itemCount,
+);
 
 /// Accumulated overscroll past the first/last page that triggers
 /// [ViewfinderDismiss.onDismiss] when
@@ -1135,13 +1139,12 @@ class _ViewfinderState extends State<Viewfinder> {
     final gen = ++_wheelSettleGen;
     setState(() => _wheelSettling = true);
     final visualStep = _effectiveReverse ? -1 : 1;
-    _goTo(_navBaseIndex + (delta > 0 ? visualStep : -visualStep)).whenComplete(
-      () {
-        if (mounted && gen == _wheelSettleGen) {
-          setState(() => _wheelSettling = false);
-        }
-      },
-    );
+    _goTo(_navBaseIndex + (delta > 0 ? visualStep : -visualStep))
+        .whenComplete(() {
+          if (mounted && gen == _wheelSettleGen) {
+            setState(() => _wheelSettling = false);
+          }
+        });
   }
 
   void _armWheelCooldown() {
@@ -1424,9 +1427,8 @@ class _ViewfinderState extends State<Viewfinder> {
     Widget pager = ColoredBox(
       color: widget.backgroundColor,
       child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(
-          context,
-        ).copyWith(dragDevices: widget.swipeDragDevices),
+        behavior: ScrollConfiguration.of(context)
+            .copyWith(dragDevices: widget.swipeDragDevices),
         child: pageView,
       ),
     );
