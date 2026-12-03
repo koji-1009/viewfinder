@@ -1,8 +1,7 @@
 import 'package:flutter/widgets.dart';
-
-import 'hero.dart';
-import 'initial_scale.dart';
-import 'viewfinder.dart' show Viewfinder;
+import 'package:viewfinder/src/hero.dart';
+import 'package:viewfinder/src/initial_scale.dart';
+import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 
 /// Describes a single page of a [Viewfinder] gallery.
 ///

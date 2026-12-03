@@ -1,8 +1,7 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:viewfinder/viewfinder.dart';
-
-import '../shared.dart';
+import 'package:viewfinder_example/shared.dart';
 
 final RouteBase verticalPagerRoute = GoRoute(
   path: 'vertical',

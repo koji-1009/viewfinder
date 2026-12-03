@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
-
-import '../chrome.dart';
+import 'package:viewfinder/src/chrome.dart';
 
 /// Cross-fades [child] in/out in step with a [ViewfinderChromeController].
 /// Used internally by `Viewfinder` to wrap thumbnails / page indicator /

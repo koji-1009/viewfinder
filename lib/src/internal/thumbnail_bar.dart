@@ -1,9 +1,8 @@
 import 'package:flutter/widgets.dart';
-
-import '../item.dart';
-import '../keys.dart';
-import '../thumbnails.dart';
-import 'colors.dart' as colors;
+import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/item.dart';
+import 'package:viewfinder/src/keys.dart';
+import 'package:viewfinder/src/thumbnails.dart';
 
 /// Thumbnail strip — internal renderer driven by `Viewfinder` from the
 /// public [ViewfinderThumbnails] config.
@@ -210,7 +209,7 @@ class _DefaultThumbnailTile extends StatelessWidget {
     // both axes, so we decode at that size × DPR regardless of the
     // source resolution. The main viewer's decode size is left alone.
     final thumbPx = (config.size * dpr).ceil();
-    final Widget img = switch (item) {
+    final img = switch (item) {
       ViewfinderImageItem(:final image) => Image(
         image: ResizeImage(image, width: thumbPx, height: thumbPx),
         fit: .cover,

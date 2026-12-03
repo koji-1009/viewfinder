@@ -1,11 +1,10 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
-
-import 'pages/embedded_zoom_page.dart';
-import 'pages/gallery_page.dart';
-import 'pages/rotation_page.dart';
-import 'pages/single_photo_page.dart';
-import 'pages/vertical_pager_page.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:viewfinder_example/pages/embedded_zoom_page.dart';
+import 'package:viewfinder_example/pages/gallery_page.dart';
+import 'package:viewfinder_example/pages/rotation_page.dart';
+import 'package:viewfinder_example/pages/single_photo_page.dart';
+import 'package:viewfinder_example/pages/vertical_pager_page.dart';
 
 void main() => runApp(const ViewfinderDemoApp());
 
