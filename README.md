@@ -236,7 +236,7 @@ For the pages, `itemBuilder` gets the gallery's own `context`, outside it: read 
 
 ## Page frames
 
-`pageFrameBuilder` on a `ViewfinderItem` wraps that page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. `child` is the viewer; place it exactly once. Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image, and the frame's own state is rebuilt when the slot starts showing other content.
+`pageFrameBuilder` on a `ViewfinderItem` wraps that page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. `child` is the viewer; place it exactly once (leaving it out disposes the viewer and its zoom). Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image, and the frame's own state is rebuilt when the slot starts showing other content.
 
 ```dart
 ViewfinderItem(
@@ -261,7 +261,7 @@ ViewfinderItem(
 )
 ```
 
-Anything hit-testable the frame paints over `child` blocks the page's own gestures (pinch, double-tap zoom, long-press) inside its rect; wrap it in `IgnorePointer` to let them through. The zoomed photo is not clipped to `child`: wrap `child` in `ClipRect` when the frame lays out widgets beside it, such as a caption above the photo. Swiping, the chrome tap and drag-to-dismiss keep working over it — as long as the photo fits the page: a photo that overflows (zoomed in, or an `initialScale` such as `cover`) keeps the page swipe-locked, and a blocking frame stops the pan that would unlock it. While a frame hides the photo, give the item a fitting `initialScale` (`ViewfinderInitialScale.contain()`), or call `controller.resetCurrentImage()` for a page the user zoomed. Animate only the overlay (`Stack([child, AnimatedSwitcher(child: barrier)])`), never a subtree that contains `child`. `Viewfinder.images` and `Viewfinder.single` forward `pageFrameBuilder` too.
+Anything hit-testable the frame paints over `child` blocks the page's own gestures (pinch, double-tap zoom, long-press) inside its rect; wrap it in `IgnorePointer` to let them through. The zoomed photo is not clipped to `child`: wrap `child` in `ClipRect` when the frame lays out widgets beside it, such as a caption above the photo. Swiping, the chrome tap and drag-to-dismiss keep working over it — as long as the photo fits the page: a photo that overflows (zoomed in, or an `initialScale` such as `cover`) keeps the page swipe-locked, and a blocking frame stops the pan that would unlock it. A frame that starts blocking a page the user zoomed resets it itself — `Viewfinder.pageOf(context).imageController.reset()` — so the reveal state stays in the frame; for a photo that overflows at its `initialScale`, give the item a fitting one (`ViewfinderInitialScale.contain()`) while the frame hides it. `Viewfinder.pageOf(context)` also gives the frame its page index and whether it is the current page; `Viewfinder.of(context)` gives the gallery's state. Animate only the overlay (`Stack([child, AnimatedSwitcher(child: barrier)])`), never a subtree that contains `child`. `Viewfinder.images` and `Viewfinder.single` forward `pageFrameBuilder` too.
 
 ## Page indicator
 

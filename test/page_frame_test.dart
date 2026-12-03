@@ -87,6 +87,32 @@ Future<void> _pinchOut(WidgetTester tester, Offset center) async {
   await tester.pumpAndSettle();
 }
 
+/// A frame that, when `show` is called, covers the photo and resets the
+/// page's zoom through `Viewfinder.pageOf` — no state in the parent.
+class _ResettingBarrier extends StatefulWidget {
+  const _ResettingBarrier({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_ResettingBarrier> createState() => _ResettingBarrierState();
+}
+
+class _ResettingBarrierState extends State<_ResettingBarrier> {
+  bool shown = false;
+
+  void show() {
+    setState(() => shown = true);
+    Viewfinder.pageOf(context).imageController.reset();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [AbsorbPointer(absorbing: shown, child: widget.child)],
+  );
+}
+
 /// A frame whose state ("revealed") survives rebuilds; tapping its
 /// button reveals it.
 class _RevealFrame extends StatefulWidget {
@@ -1060,6 +1086,275 @@ void main() {
         find.descendant(of: find.byKey(_childSlotKey), matching: _viewer()),
         findsOneWidget,
       );
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Viewfinder.pageOf
+  // -------------------------------------------------------------------
+
+  group('Viewfinder.pageOf', () {
+    Future<void> swipeLeft(WidgetTester tester) async {
+      await tester.dragFrom(const Offset(300, 150), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a frame reads its index, whether it is current, and the '
+        "page's own transform", (tester) async {
+      final seen = <int, ViewfinderPageData>{};
+      final controller = ViewfinderController();
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 3,
+            controller: controller,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              pageFrameBuilder: (context, child) {
+                final page = Viewfinder.pageOf(context);
+                seen[page.index] = page;
+                return child;
+              },
+            ),
+          ),
+        ),
+      );
+      expect(seen[0]!.isCurrent, isTrue);
+      expect(seen[1]!.isCurrent, isFalse);
+      expect(seen[0], isNot(seen[1]));
+      expect(seen[0]!.hashCode, isNot(seen[1]!.hashCode));
+      expect(seen[0]!.imageController, same(_imageController(tester)));
+
+      controller.jumpTo(1);
+      await tester.pump();
+      expect(seen[0]!.isCurrent, isFalse);
+      expect(seen[1]!.isCurrent, isTrue);
+    });
+
+    testWidgets('loop: two slots showing the same page have their own '
+        'controllers, and one of them is current', (tester) async {
+      final seen = <ViewfinderPageData>[];
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 2,
+            loop: true,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              pageFrameBuilder: (context, child) {
+                seen.add(Viewfinder.pageOf(context));
+                return child;
+              },
+            ),
+          ),
+        ),
+      );
+      final ones = {
+        for (final p in seen)
+          if (p.index == 1) p.imageController,
+      };
+      expect(ones, hasLength(2));
+      expect(seen.where((p) => p.isCurrent).map((p) => p.index).toSet(), {0});
+    });
+
+    testWidgets('a frame sees the new controller when the gallery replaces '
+        "its page's", (tester) async {
+      final seen = <ViewfinderImageController>[];
+      Widget build({required bool loop}) => _app(
+        Viewfinder(
+          itemCount: 3,
+          loop: loop,
+          itemBuilder: (_, i) => _childItem(
+            i,
+            pageFrameBuilder: (context, child) {
+              final page = Viewfinder.pageOf(context);
+              if (page.isCurrent) seen.add(page.imageController);
+              return child;
+            },
+          ),
+        ),
+      );
+      await tester.pumpWidget(build(loop: false));
+      final before = seen.last;
+      await tester.pumpWidget(build(loop: true));
+      await tester.pumpAndSettle();
+      expect(seen.last, isNot(same(before)));
+      expect(seen.last, same(_imageController(tester)));
+    });
+
+    testWidgets('a barrier frame resets the page the user zoomed, and the '
+        'page swipes again', (tester) async {
+      final controller = ViewfinderController();
+      final barrier = GlobalKey<_ResettingBarrierState>();
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 3,
+            controller: controller,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              pageFrameBuilder: (context, child) =>
+                  _ResettingBarrier(key: i == 0 ? barrier : null, child: child),
+            ),
+          ),
+        ),
+      );
+      _imageController(tester).animateToScale(3);
+      await tester.pumpAndSettle();
+      barrier.currentState!.show();
+      await tester.pumpAndSettle();
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.initial);
+      await swipeLeft(tester);
+      expect(controller.currentIndex, 1);
+    });
+
+    testWidgets('a frame that drops child after a zoom leaves the page '
+        'swipeable and reports the zoom gone', (tester) async {
+      final controller = ViewfinderController();
+      final states = <ViewfinderScaleState>[];
+      var hidden = false;
+      late StateSetter setHidden;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setHidden = setState;
+              return Viewfinder(
+                itemCount: 3,
+                controller: controller,
+                onScaleStateChanged: (_, s) => states.add(s),
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: (context, child) => hidden
+                      ? const ColoredBox(color: Color(0xFF000000))
+                      : child,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      _imageController(tester).animateToScale(3);
+      await tester.pumpAndSettle();
+      expect(states, [ViewfinderScaleState.zoomed]);
+      setHidden(() => hidden = true);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(states, [
+        ViewfinderScaleState.zoomed,
+        ViewfinderScaleState.initial,
+      ]);
+      await swipeLeft(tester);
+      expect(controller.currentIndex, 1);
+    });
+
+    testWidgets('adding and removing a frame on a zoomed page reports no '
+        'scale change', (tester) async {
+      final states = <ViewfinderScaleState>[];
+      var framed = false;
+      late StateSetter setFramed;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setFramed = setState;
+              return Viewfinder(
+                itemCount: 2,
+                onScaleStateChanged: (_, s) => states.add(s),
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: framed ? _overlayFrame : null,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      _imageController(tester).animateToScale(3);
+      await tester.pumpAndSettle();
+      setFramed(() => framed = true);
+      await tester.pumpAndSettle();
+      setFramed(() => framed = false);
+      await tester.pumpAndSettle();
+      expect(states, [ViewfinderScaleState.zoomed]);
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.zoomed);
+    });
+
+    testWidgets('pageOf throws in itemBuilder and outside a page; '
+        'maybePageOf is null there', (tester) async {
+      ViewfinderPageData? fromOverlay;
+      var checked = 0;
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            chromeOverlays: [
+              Builder(
+                builder: (context) {
+                  fromOverlay = Viewfinder.maybePageOf(context);
+                  return const SizedBox();
+                },
+              ),
+            ],
+            itemBuilder: (context, i) {
+              expect(Viewfinder.maybePageOf(context), isNull);
+              expect(
+                () => Viewfinder.pageOf(context),
+                throwsA(
+                  isA<FlutterError>().having(
+                    (e) => '$e',
+                    'message',
+                    contains('itemBuilder'),
+                  ),
+                ),
+              );
+              checked++;
+              return _childItem(i);
+            },
+          ),
+        ),
+      );
+      expect(fromOverlay, isNull);
+      expect(checked, greaterThan(0));
+    });
+
+    testWidgets('child content reading its page builds during a Hero '
+        'flight', (tester) async {
+      final reads = <ViewfinderPageData>[];
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        TestApp(
+          navigatorKey: navigator,
+          home: const Center(
+            child: Hero(tag: 'h', child: SizedBox(width: 40, height: 40)),
+          ),
+        ),
+      );
+      unawaited(
+        navigator.currentState!.push(
+          PageRouteBuilder<void>(
+            pageBuilder: (context, _, _) => Viewfinder(
+              itemCount: 1,
+              itemBuilder: (context, i) => ViewfinderItem.child(
+                contentKey: i,
+                hero: const ViewfinderHero('h'),
+                child: Builder(
+                  builder: (context) {
+                    reads.add(Viewfinder.pageOf(context));
+                    return const SizedBox.expand();
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(reads.length, greaterThan(1));
+      expect(reads.map((p) => p.index), everyElement(0));
     });
   });
 

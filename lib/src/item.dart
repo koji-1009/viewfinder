@@ -11,14 +11,6 @@ typedef ViewfinderPageFrameBuilder = Widget Function(
   Widget child,
 );
 
-/// [ViewfinderPageFrameBuilder] with the page's index, for
-/// `Viewfinder.images`.
-typedef ViewfinderIndexedPageFrameBuilder = Widget Function(
-  BuildContext context,
-  int index,
-  Widget child,
-);
-
 /// Describes a single page of a [Viewfinder] gallery.
 ///
 /// Construct via [ViewfinderItem.new] (image-backed) or
@@ -135,7 +127,12 @@ sealed class ViewfinderItem {
   /// an upload status. The frame sits inside the pager (it slides with
   /// the page) and outside the zoom/pan transform (it does not scale or
   /// pan). `child` is the page's viewer; place it exactly once in the
-  /// returned tree.
+  /// returned tree. A frame that leaves `child` out disposes the viewer:
+  /// its zoom is gone when it comes back.
+  ///
+  /// The frame reads its page with `Viewfinder.pageOf` (index, whether
+  /// it is the current page, its transform) and the gallery with
+  /// `Viewfinder.of`.
   ///
   /// - The frame receives the page's viewport constraints, the same the
   ///   viewer gets; `Viewfinder.pageSpacing` stays outside it.
@@ -181,12 +178,14 @@ sealed class ViewfinderItem {
   ///   [initialScale] that does not fit (a `cover` scale, a `contain`
   ///   factor above 1) — keeps the page swipe-locked and drag-to-dismiss
   ///   off, because the pan that would reach its edge no longer reaches
-  ///   the viewer. While a blocking widget covers the photo, give the
-  ///   item an [initialScale] that fits, such as
+  ///   the viewer. A frame that shows a blocking widget over a page the
+  ///   user zoomed resets it itself:
+  ///   `Viewfinder.pageOf(context).imageController.reset()`. A photo
+  ///   that overflows at its [initialScale] stays locked at that scale;
+  ///   while a blocking widget covers it, give the item an
+  ///   [initialScale] that fits, such as
   ///   `ViewfinderInitialScale.contain()`: a changed [initialScale]
-  ///   snaps the page back to it. A page zoomed in from a fitting
-  ///   [initialScale] needs `ViewfinderController.resetCurrentImage`
-  ///   before the widget appears;
+  ///   snaps the page back to it;
   /// - the photo's [semanticLabel] is still read; wrap the photo in
   ///   `ExcludeSemantics` when the frame hides it.
   ///

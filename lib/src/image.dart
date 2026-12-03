@@ -1196,8 +1196,19 @@ class ViewfinderImageController extends ChangeNotifier {
   void _detach(_ViewfinderImageState s) {
     if (_disposed) return;
     if (identical(_state, s)) {
+      final reported = _lastSignal != null;
       _state = null;
       _lastSignal = null;
+      // The viewer left the tree (a page frame stopped placing it):
+      // whatever a listener derived from its transform — the gallery's
+      // swipe lock and dismiss gate — no longer holds. Tell it after the
+      // frame (detach runs mid-build), unless the viewer came back in
+      // that frame, as a GlobalKey move re-attaches it.
+      if (reported) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!_disposed && _state == null) notifyListeners();
+        });
+      }
     }
   }
 

@@ -9,6 +9,7 @@
 * `ViewfinderThumbnailStrip` — the built-in strip as a public widget, for composing it inside a `ViewfinderBar` or placing it in `chromeOverlays`.
 * `ViewfinderThumbnails.selectOnScroll` — scrub through the gallery with the strip: it snaps a tile to its centre and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls it.
 * `ViewfinderItem.pageFrameBuilder` wraps a page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image. Forwarded by `Viewfinder.images` (with the page index) and `Viewfinder.single`.
+* `Viewfinder.pageOf(context)` / `Viewfinder.maybePageOf(context)` — the state of the page around a frame or a `.child` page's content (`ViewfinderPageData`: its index, whether it is the current page, its `ViewfinderImageController`), so a frame can reset its own page's zoom.
 * `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` — the default thumbnail tile's frame (opacity, selection border, clip) and image, as public widgets, so a `ViewfinderThumbnails.custom` builder can keep the default look around other content.
 
 ### Bug fixes
