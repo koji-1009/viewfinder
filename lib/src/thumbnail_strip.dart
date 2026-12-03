@@ -104,11 +104,18 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       // Don't fight the finger: the strip re-centres once the session
       // ends. Note a page change the scrub did not make, so the end of
       // the session does not undo it.
-      if (index != _lastScrubbed) _changedElsewhere = true;
+      if (index != oldWidget.gallery.currentIndex && index != _lastScrubbed) {
+        _changedElsewhere = true;
+      }
       return;
     }
+    // Only what moves the tiles re-centres the strip at once: a config
+    // with a closure (an `itemBuilder`, a `semanticLabelBuilder`) built
+    // inline is unequal on every build, and must neither undo where the
+    // user scrolled a free strip nor turn page-change animations into
+    // jumps.
     final layoutChanged =
-        oldWidget.config != widget.config ||
+        _movesTiles(oldWidget.config, widget.config) ||
         oldWidget.gallery.position != widget.gallery.position ||
         oldWidget.gallery.reverse != widget.gallery.reverse;
     if (layoutChanged || oldWidget.gallery.currentIndex != index) {
@@ -119,6 +126,13 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       });
     }
   }
+
+  static bool _movesTiles(ViewfinderThumbnails a, ViewfinderThumbnails b) =>
+      a.size != b.size ||
+      a.spacing != b.spacing ||
+      a.padding != b.padding ||
+      a.safeArea != b.safeArea ||
+      a.selectOnScroll != b.selectOnScroll;
 
   @override
   void dispose() {
@@ -209,16 +223,14 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
         if (!_changedElsewhere) _scrub(_centredIndex(notification.metrics));
       case ScrollEndNotification() when _userScrolling:
         _userScrolling = false;
+        if (!_changedElsewhere) _scrub(_centredIndex(notification.metrics));
+        widget.gallery.endScrub();
         if (_changedElsewhere) {
           // Someone else turned the page mid-scrub; keep their page and
           // bring its tile back to the centre.
-          widget.gallery.endScrub();
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && !_userScrolling) _scrollToCurrent();
           });
-        } else {
-          _scrub(_centredIndex(notification.metrics));
-          widget.gallery.endScrub();
         }
       default:
         break;
@@ -227,8 +239,13 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   }
 
   void _scrub(int index) {
-    _lastScrubbed = index;
-    widget.gallery.scrubTo(index);
+    if (widget.gallery.scrubTo(index)) {
+      _lastScrubbed = index;
+    } else {
+      // Another navigation ended the scrub before this widget was
+      // rebuilt with its page.
+      _changedElsewhere = true;
+    }
   }
 
   /// The spacing after each tile, on the trailing side in scroll order,

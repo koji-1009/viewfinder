@@ -636,6 +636,9 @@ class _ViewfinderState extends State<Viewfinder> {
   // changes skip adjacent precaching and the page announcement.
   bool _scrubbing = false;
   int _scrubStartIndex = 0;
+  // A navigation that is not a scrub ended the bar's scrub; scrubTo
+  // refuses until the bar ends the gesture it was following.
+  bool _scrubRevoked = false;
   // False from deactivate until activate: a bar's handle calls must not
   // reach ancestors (precacheImage, View.of) while the gallery is
   // leaving the tree.
@@ -815,6 +818,7 @@ class _ViewfinderState extends State<Viewfinder> {
     // A bar removed mid-scrub can no longer end it.
     if (widget.thumbnails == null && widget.thumbnailBar == null) {
       _scrubbing = false;
+      _scrubRevoked = false;
     }
   }
 
@@ -1072,19 +1076,37 @@ class _ViewfinderState extends State<Viewfinder> {
   );
 
   /// See [ViewfinderGalleryHandle.scrubTo].
-  void _scrubTo(int index) {
-    if (!_canNavigate) return;
+  bool _scrubTo(int index) {
+    if (!_canNavigate || _scrubRevoked) return false;
     if (!_scrubbing) {
       _scrubbing = true;
       _scrubStartIndex = _currentIndex;
     }
     _chrome?.bumpAutoHide();
-    if (_clampIndex(index) == _currentIndex) return;
-    unawaited(_goTo(index, animate: false, scrub: true));
+    if (_clampIndex(index) != _currentIndex) {
+      unawaited(_goTo(index, animate: false, scrub: true));
+    }
+    return true;
+  }
+
+  /// Ends a scrub in progress because the user or the app navigated
+  /// some other way. The bar's next scrubTo calls are refused, so a
+  /// scroll update the bar sends before it rebuilds — the finger still
+  /// moving, the strip still coasting — cannot turn the page back.
+  void _interruptScrub() {
+    if (!_scrubbing) return;
+    _scrubbing = false;
+    _scrubRevoked = true;
   }
 
   /// See [ViewfinderGalleryHandle.endScrub].
   void _endScrub() {
+    if (_scrubRevoked) {
+      // The navigation that ended the scrub precached and announced
+      // its own page.
+      _scrubRevoked = false;
+      return;
+    }
     if (!_scrubbing) return;
     _scrubbing = false;
     if (!_canNavigate) return;
@@ -1115,7 +1137,7 @@ class _ViewfinderState extends State<Viewfinder> {
   /// Turns to logical [index]. [scrub] marks the jumps a bar makes
   /// while the user scrubs; any other navigation ends a scrub.
   Future<void> _goTo(int index, {bool animate = true, bool scrub = false}) {
-    if (!scrub) _scrubbing = false;
+    if (!scrub) _interruptScrub();
     if (!_pageController.hasClients ||
         !_pageController.position.hasViewportDimension) {
       // The PageView's position gets its dimensions on first layout. A
@@ -1516,7 +1538,7 @@ class _ViewfinderState extends State<Viewfinder> {
         if (notification.depth != 0) return false;
         switch (notification) {
           case ScrollStartNotification(dragDetails: _?):
-            _scrubbing = false;
+            _interruptScrub();
           case ScrollEndNotification():
             _resetSettledPages();
           default:

@@ -564,6 +564,28 @@ void main() {
       expect(resolved, containsAll([5, 7]));
     });
 
+    testWidgets('a scrub ended by another navigation refuses scrubTo until '
+        'the bar calls endScrub', (tester) async {
+      await tester.pumpWidget(gallery());
+      expect(handle.scrubTo(3), isTrue);
+      await tester.pump();
+      controller.jumpTo(6);
+      // The bar has not rebuilt yet: it still holds the old handle.
+      expect(handle.scrubTo(4), isFalse);
+      await tester.pump();
+      expect(handle.scrubTo(4), isFalse);
+      await tester.pump();
+      expect(controller.currentIndex, 6);
+      tester.takeAnnouncements();
+      handle.endScrub();
+      await tester.pump();
+      // The navigation that ended the scrub already announced its page.
+      expect(tester.takeAnnouncements(), isEmpty);
+      expect(handle.scrubTo(4), isTrue);
+      await tester.pump();
+      expect(controller.currentIndex, 4);
+    });
+
     testWidgets('a swipe on the pager ends a scrub the bar never ended', (
       tester,
     ) async {
@@ -955,6 +977,154 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.currentIndex, 10);
       expect(_stripPosition(tester).pixels, closeTo(10 * _extent, 0.5));
+    });
+
+    testWidgets('a page change made while the finger keeps moving wins', (
+      tester,
+    ) async {
+      await tester.pumpWidget(gallery());
+      await tester.pumpAndSettle();
+      final gesture = await _slowDrag(
+        tester,
+        stripCenter(tester),
+        const Offset(-2 * _extent, 0),
+        release: false,
+      );
+      expect(controller.currentIndex, 2);
+      controller.jumpTo(10);
+      // The next pointer move reaches the strip before the gallery
+      // rebuilds it with the new page.
+      await gesture.moveBy(const Offset(-4, 0));
+      await tester.pump(const Duration(milliseconds: 200));
+      await gesture.moveBy(Offset.zero);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 10);
+      expect(_stripPosition(tester).pixels, closeTo(10 * _extent, 0.5));
+    });
+
+    testWidgets('a page change made while the strip coasts wins', (
+      tester,
+    ) async {
+      await tester.pumpWidget(gallery(itemCount: 60));
+      await tester.pumpAndSettle();
+      await tester.fling(
+        find.byType(ViewfinderThumbnailStrip),
+        const Offset(-300, 0),
+        3000,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(_stripPosition(tester).activity, isA<BallisticScrollActivity>());
+      controller.jumpTo(40);
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 40);
+      expect(_stripPosition(tester).pixels, closeTo(40 * _extent, 0.5));
+    });
+
+    testWidgets('a swipe on the pager while the strip coasts wins', (
+      tester,
+    ) async {
+      await tester.pumpWidget(gallery(itemCount: 60));
+      await tester.pumpAndSettle();
+      await tester.fling(
+        find.byType(ViewfinderThumbnailStrip),
+        const Offset(-300, 0),
+        3000,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      final gesture = await tester.startGesture(const Offset(400, 200));
+      await gesture.moveBy(const Offset(-(kTouchSlop + 1), 0));
+      // The pager's drag has started; the strip keeps coasting.
+      final before = controller.currentIndex;
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(const Offset(-50, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, before + 1);
+      expect(
+        _stripPosition(tester).pixels,
+        closeTo((before + 1) * _extent, 0.5),
+      );
+    });
+
+    testWidgets('a rebuild before the first scroll update keeps the drag', (
+      tester,
+    ) async {
+      late StateSetter rebuild;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return gallery();
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(stripCenter(tester));
+      await gesture.moveBy(const Offset(-(kTouchSlop + 1), 0));
+      rebuild(() {});
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(const Offset(-3 * _extent / 10, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+      await gesture.moveBy(Offset.zero);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 3);
+    });
+
+    group('a config rebuilt inline (closures make it unequal every build)', () {
+      late StateSetter rebuild;
+
+      Widget inlineGallery({ValueChanged<int>? onPageChanged}) => _app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return Viewfinder(
+              itemCount: 60,
+              controller: controller,
+              onPageChanged: onPageChanged,
+              thumbnails: ViewfinderThumbnails(
+                safeArea: false,
+                semanticLabelBuilder: (index, selected) => 'T$index',
+              ),
+              itemBuilder: _childItem,
+            );
+          },
+        ),
+      );
+
+      testWidgets('leaves a free strip where the user scrolled it', (
+        tester,
+      ) async {
+        await tester.pumpWidget(inlineGallery());
+        await tester.pumpAndSettle();
+        await _slowDrag(tester, stripCenter(tester), const Offset(-300, 0));
+        await tester.pumpAndSettle();
+        expect(_stripPosition(tester).pixels, closeTo(300, 0.5));
+        rebuild(() {});
+        await tester.pumpAndSettle();
+        expect(_stripPosition(tester).pixels, closeTo(300, 0.5));
+      });
+
+      testWidgets('still animates the strip to a new page', (tester) async {
+        await tester.pumpWidget(
+          inlineGallery(onPageChanged: (_) => rebuild(() {})),
+        );
+        await tester.pumpAndSettle();
+        controller.jumpTo(15);
+        await tester.pump();
+        await tester.pump();
+        // Padding 8, then tile 15's centre on the 800-px screen's centre.
+        const settled = 8 + 15 * _extent + 28 - 400;
+        expect(_stripPosition(tester).pixels, lessThan(settled));
+        await tester.pumpAndSettle();
+        expect(_stripPosition(tester).pixels, closeTo(settled, 0.5));
+      });
     });
 
     testWidgets('unmounting the gallery mid-drag does not throw', (

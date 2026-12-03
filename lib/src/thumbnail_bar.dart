@@ -7,8 +7,10 @@ import 'package:viewfinder/src/item.dart';
 import 'package:viewfinder/src/thumbnails.dart';
 
 /// Builds the widget shown in a [ViewfinderBar] slot.
-typedef ViewfinderBarBuilder =
-    Widget Function(BuildContext context, ViewfinderGalleryHandle gallery);
+typedef ViewfinderBarBuilder = Widget Function(
+  BuildContext context,
+  ViewfinderGalleryHandle gallery,
+);
 
 /// Puts a widget of your own where the thumbnail strip goes — the
 /// [Viewfinder.thumbnailBar] slot.
@@ -59,14 +61,11 @@ final class ViewfinderGalleryHandle {
     required this.currentIndex,
     required this.position,
     required this.reverse,
-    required ViewfinderItem Function(int index) itemAt,
-    required Future<void> Function(int index, bool animate) onGoTo,
-    required void Function(int index) onScrubTo,
-    required VoidCallback onEndScrub,
-  }) : _itemAt = itemAt,
-       _onGoTo = onGoTo,
-       _onScrubTo = onScrubTo,
-       _onEndScrub = onEndScrub;
+    required this._itemAt,
+    required this._onGoTo,
+    required this._onScrubTo,
+    required this._onEndScrub,
+  });
 
   /// Number of pages in the gallery.
   final int itemCount;
@@ -85,7 +84,7 @@ final class ViewfinderGalleryHandle {
 
   final ViewfinderItem Function(int index) _itemAt;
   final Future<void> Function(int index, bool animate) _onGoTo;
-  final void Function(int index) _onScrubTo;
+  final bool Function(int index) _onScrubTo;
   final VoidCallback _onEndScrub;
 
   /// The item the gallery shows at [index]. A bar that draws image
@@ -107,11 +106,20 @@ final class ViewfinderGalleryHandle {
   /// for [endScrub]. Call it on every scroll update of the scrub, even
   /// when the index has not changed: it also keeps the chrome's
   /// auto-hide timer from fading the bar out under the finger.
-  void scrubTo(int index) => _onScrubTo(index);
+  ///
+  /// Returns `false`, and does nothing, while the gallery is leaving
+  /// the tree, and once a navigation that is not a scrub has ended the
+  /// scrub (see [endScrub]): the page that navigation turned to wins. The bar should stop following its
+  /// gesture, call [endScrub] when the gesture ends, and show the
+  /// current page again.
+  bool scrubTo(int index) => _onScrubTo(index);
 
   /// Ends a scrub begun with [scrubTo]: precaches around the page the
-  /// scrub stopped on and announces it. A navigation that is not a
-  /// scrub — [goTo], the controller, a key, a swipe on the pager — also
-  /// ends it.
+  /// scrub stopped on and announces it.
+  ///
+  /// A navigation that is not a scrub — [goTo], the controller, a key,
+  /// a swipe on the pager — also ends it, and [scrubTo] then refuses
+  /// every call until the bar calls [endScrub] for the gesture it was
+  /// following. Call [endScrub] at the end of every scrub gesture.
   void endScrub() => _onEndScrub();
 }
