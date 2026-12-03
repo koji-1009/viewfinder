@@ -444,16 +444,27 @@ void main() {
     pointer.hover(center);
     // A swipe plus its momentum tail: many small deltas over ~400 ms,
     // far exceeding the page threshold in total.
-    for (var i = 0; i < 50; i++) {
-      await tester.sendEventToBinding(pointer.scroll(const Offset(24, 0)));
+    var at = Duration.zero;
+    Future<void> scroll(double dx) async {
+      await tester.sendEventToBinding(
+        pointer.scroll(Offset(dx, 0), timeStamp: at),
+      );
       await tester.pump(const Duration(milliseconds: 8));
+      at += const Duration(milliseconds: 8);
+    }
+
+    for (var i = 0; i < 50; i++) {
+      await scroll(24);
     }
     await tester.pumpAndSettle();
     expect(controller.currentIndex, 1);
 
-    // After the stream pauses, the next gesture pages again.
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.sendEventToBinding(pointer.scroll(const Offset(120, 0)));
+    // After the stream pauses, the next gesture pages again — the same
+    // small deltas, so it is the pause that re-arms, not a jump.
+    at += const Duration(milliseconds: 250);
+    for (var i = 0; i < 3; i++) {
+      await scroll(24);
+    }
     await tester.pumpAndSettle();
     expect(controller.currentIndex, 2);
   });
@@ -2516,31 +2527,33 @@ void main() {
   });
 
   // -------------------------------------------------------------------
-  // Navigation issued before layout, gallery unmounted before it runs
+  // Navigation issued before layout
   // -------------------------------------------------------------------
 
-  testWidgets('a navigation issued before layout is dropped when the gallery '
-      'unmounts first', (tester) async {
+  testWidgets('a navigation issued before layout reports its page change '
+      'at once', (tester) async {
     final controller = ViewfinderController();
+    final changes = <int>[];
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
           body: Viewfinder(
             itemCount: 4,
             controller: controller,
+            onPageChanged: changes.add,
             itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
           ),
         ),
       ),
       phase: EnginePhase.build,
     );
-    // No PageView clients yet: the navigation defers to a post-frame.
+    // The pager applies the page at its layout and reports nothing for
+    // it, so the gallery records the change itself.
     controller.jumpTo(2);
-    // Unmount before that frame ends — the deferred callback finds the
-    // state gone and completes without navigating.
-    await tester.pumpWidget(const TestApp(home: SizedBox.shrink()));
-    await tester.pump();
-    expect(tester.takeException(), isNull);
+    expect(controller.currentIndex, 2);
+    expect(changes, [2]);
+    await settleImages(tester);
+    expect(changes, [2]);
   });
 
   // -------------------------------------------------------------------

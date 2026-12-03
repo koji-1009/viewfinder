@@ -160,8 +160,7 @@ class ViewfinderThumbnails {
   /// stacked across the strip, for the [position] the
   /// `Viewfinder.thumbnails` shorthand uses. Excludes any safe-area
   /// inset.
-  double get crossExtent =>
-      size + (isHorizontal ? padding.vertical : padding.horizontal);
+  double get crossExtent => crossExtentAt(position);
 
   /// Identity tuple backing [==] and [hashCode] — one field list
   /// instead of two parallel ones (records compare and hash

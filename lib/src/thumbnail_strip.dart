@@ -321,15 +321,26 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
           : null,
       itemCount: gallery.itemCount,
       itemExtent: _extent,
-      itemBuilder: (context, i) => _ThumbnailTile(
-        key: ViewfinderKeys.thumbnail(i),
-        config: cfg,
-        item: itemBuilder(context, i),
-        index: i,
-        selected: i == gallery.currentIndex,
-        spacing: tileSpacing,
-        onTap: () => gallery.controller.animateTo(i),
-      ),
+      itemBuilder: (context, i) {
+        final selected = i == gallery.currentIndex;
+        return _ThumbnailTile(
+          key: ViewfinderKeys.thumbnail(i),
+          config: cfg,
+          index: i,
+          selected: selected,
+          spacing: tileSpacing,
+          onTap: () => gallery.controller.animateTo(i),
+          // The item is built only for the default tile: a custom
+          // builder draws the tile itself.
+          child:
+              cfg.itemBuilder?.call(context, i, selected) ??
+              _DefaultThumbnailTile(
+                config: cfg,
+                item: itemBuilder(context, i),
+                selected: selected,
+              ),
+        );
+      },
     );
 
     final Widget strip;
@@ -508,42 +519,32 @@ class _ThumbnailTile extends StatelessWidget {
   const _ThumbnailTile({
     super.key,
     required this.config,
-    required this.item,
     required this.index,
     required this.selected,
     required this.spacing,
     required this.onTap,
+    required this.child,
   });
 
   final ViewfinderThumbnails config;
-  final ViewfinderItem item;
   final int index;
   final bool selected;
   final EdgeInsets spacing;
   final VoidCallback onTap;
+  final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final inner = switch (config.itemBuilder) {
-      final builder? => builder(context, index, selected),
-      _ => _DefaultThumbnailTile(
-        config: config,
-        item: item,
-        selected: selected,
-      ),
-    };
-    return Padding(
-      padding: spacing,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label:
-            config.semanticLabelBuilder?.call(index, selected) ??
-            'Thumbnail ${index + 1}',
-        child: GestureDetector(behavior: .opaque, onTap: onTap, child: inner),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: spacing,
+    child: Semantics(
+      button: true,
+      selected: selected,
+      label:
+          config.semanticLabelBuilder?.call(index, selected) ??
+          'Thumbnail ${index + 1}',
+      child: GestureDetector(behavior: .opaque, onTap: onTap, child: child),
+    ),
+  );
 }
 
 /// The default tile: the public tile parts, so a `.custom` builder can

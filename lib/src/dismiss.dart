@@ -29,6 +29,10 @@ enum ViewfinderDismissSlideType {
   onlyImage,
 }
 
+/// Signature for [ViewfinderDismiss.confirmDismiss]: completes with
+/// whether the gallery is dismissed.
+typedef ViewfinderConfirmDismissCallback = Future<bool?> Function();
+
 /// Configures drag-to-dismiss for a [Viewfinder].
 @immutable
 class ViewfinderDismiss {
@@ -36,6 +40,7 @@ class ViewfinderDismiss {
   /// invoked once the user releases a drag past [threshold].
   const ViewfinderDismiss({
     required this.onDismiss,
+    this.confirmDismiss,
     this.direction = .vertical,
     this.threshold = 0.25,
     this.fadeBackground = true,
@@ -45,13 +50,26 @@ class ViewfinderDismiss {
     this.onThresholdCrossed,
   });
 
-  /// Invoked after the user releases past [threshold]. The widget itself
-  /// does not pop the route or otherwise unmount — the callback owns that
-  /// step. When the callback navigates away (pops the route, or pushes a
-  /// confirmation dialog on top), the gallery keeps its dragged-out state
-  /// to feed the exit visuals; when it does not, the gallery springs back
-  /// to rest.
+  /// Invoked once the gallery is dismissed: the user released a drag
+  /// past [threshold], pressed Escape at the initial scale, or
+  /// overscrolled past the first or last page with
+  /// `Viewfinder.dismissOnOverscroll` — each after [confirmDismiss], when
+  /// given, completes with `true`.
+  ///
+  /// The widget itself does not pop the route or otherwise unmount: the
+  /// callback removes the gallery, as `Dismissible.onDismissed` removes
+  /// its widget. A dragged gallery keeps its dragged-out state to feed
+  /// the exit visuals. To decide first — ask with a dialog, or stay on a
+  /// route that cannot pop — use [confirmDismiss].
   final VoidCallback onDismiss;
+
+  /// Decides whether the gallery is dismissed, as
+  /// `Dismissible.confirmDismiss` does: [onDismiss] runs when the future
+  /// completes with `true`. While it is pending a dragged gallery stays
+  /// dragged out; on `false` or `null` it springs back to rest.
+  ///
+  /// When `null`, every dismissal goes through.
+  final ViewfinderConfirmDismissCallback? confirmDismiss;
 
   /// Axis on which the drag-to-dismiss gesture is accepted.
   final ViewfinderDismissDirection direction;
@@ -89,6 +107,7 @@ class ViewfinderDismiss {
   /// structurally).
   Object get _props => (
     onDismiss,
+    confirmDismiss,
     direction,
     threshold,
     fadeBackground,

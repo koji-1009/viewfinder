@@ -34,7 +34,6 @@ class ViewfinderChromeController extends ChangeNotifier {
   final bool autoHideWhileZoomed;
 
   bool _visible;
-  bool _disposed = false;
   Timer? _timer;
 
   /// Whether chrome is currently visible.
@@ -42,7 +41,7 @@ class ViewfinderChromeController extends ChangeNotifier {
 
   /// Make chrome visible, (re)starting the auto-hide timer.
   void show() {
-    if (_disposed) return;
+    assert(ChangeNotifier.debugAssertNotDisposed(this));
     _restartTimer();
     if (_visible) return;
     _visible = true;
@@ -51,7 +50,7 @@ class ViewfinderChromeController extends ChangeNotifier {
 
   /// Hide chrome immediately and cancel any pending auto-hide timer.
   void hide() {
-    if (_disposed) return;
+    assert(ChangeNotifier.debugAssertNotDisposed(this));
     _timer?.cancel();
     _timer = null;
     if (!_visible) return;
@@ -72,7 +71,7 @@ class ViewfinderChromeController extends ChangeNotifier {
   /// any user interaction (page change, finger move) to keep chrome up
   /// while the user is engaged.
   void bumpAutoHide() {
-    if (_disposed) return;
+    assert(ChangeNotifier.debugAssertNotDisposed(this));
     if (!_visible) return;
     _restartTimer();
   }
@@ -81,8 +80,8 @@ class ViewfinderChromeController extends ChangeNotifier {
     _timer?.cancel();
     final delay = autoHideAfter;
     if (delay == null) return;
+    // Cancelled in dispose, so it never fires on a disposed controller.
     _timer = Timer(delay, () {
-      if (_disposed) return;
       if (!_visible) return;
       _visible = false;
       notifyListeners();
@@ -91,7 +90,6 @@ class ViewfinderChromeController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _disposed = true;
     _timer?.cancel();
     super.dispose();
   }

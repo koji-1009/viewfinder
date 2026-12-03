@@ -402,28 +402,19 @@ final class ViewfinderChildImage extends ViewfinderImage {
   final Object contentKey;
 }
 
-class _ViewfinderImageState extends State<ViewfinderImage>
-    with SingleTickerProviderStateMixin {
-  late final TransformationController _transformation;
-  late final AnimationController _animController;
-  Animation<Matrix4>? _animation;
+class _ViewfinderImageState extends State<ViewfinderImage> {
+  late final ViewportController _transformation;
   Offset _lastTapLocalPos = Offset.zero;
-  Size _viewportSize = Size.zero;
-  // Guards the transformation listener: `true` while this state itself
-  // is writing, so only external writes (a live gesture inside the
-  // viewport, or a raw write through the shared controller) stop an
-  // in-flight double-tap / reset animation.
-  bool _selfWrite = false;
+
+  static const Duration _kAnimationDuration = Duration(milliseconds: 220);
 
   @override
   void initState() {
     super.initState();
-    _transformation = TransformationController(_initialMatrix());
-    _animController = AnimationController(
-      vsync: this,
-      duration: const .new(milliseconds: 220),
-    )..addListener(_tickAnimation);
-    _transformation.addListener(_notifyScaleChange);
+    _transformation = ViewportController(baseScale: _baseScale)
+      ..addListener(_notifyScaleChange);
+    // The swipe gates are derived against the viewport too.
+    _transformation.viewportListenable.addListener(_bumpController);
     widget.controller?._attach(this);
   }
 
@@ -434,13 +425,12 @@ class _ViewfinderImageState extends State<ViewfinderImage>
       oldWidget.controller?._release(this);
       widget.controller?._attach(this);
     }
+    _transformation.baseScale = _baseScale;
     // Reset on either an explicit initial-scale change or a content
     // swap. The latter handles the slot-reuse case in galleries: when
     // the parent rebuilds the same index with a different photo,
     // Element reuse keeps this State alive — without an explicit reset
     // the previous photo's pan/zoom would carry over to the new one.
-    // Jump (rather than a bare write) so an in-flight double-tap /
-    // reset animation can't keep ticking over the fresh content.
     if (oldWidget.initialScale != widget.initialScale ||
         _isContentSwap(oldWidget, widget)) {
       jumpToInitial();
@@ -493,10 +483,7 @@ class _ViewfinderImageState extends State<ViewfinderImage>
   @override
   void dispose() {
     widget.controller?._release(this);
-    _transformation
-      ..removeListener(_notifyScaleChange)
-      ..dispose();
-    _animController.dispose();
+    _transformation.dispose();
     super.dispose();
   }
 
@@ -511,55 +498,21 @@ class _ViewfinderImageState extends State<ViewfinderImage>
 
   double get _absMaxScale => widget.maxScale * _baseScale;
 
+  Size get _viewportSize => _transformation.viewportSize;
+
   Offset get _viewportCenter => _viewportSize.center(Offset.zero);
 
-  /// Defers [retry] to the frame after the first layout while the
-  /// viewport is still empty — there is no center to pivot on yet.
-  /// Returns true when deferred.
-  bool _deferUntilLayout(VoidCallback retry) {
-    if (!_viewportSize.isEmpty) return false;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) retry();
-    });
-    return true;
-  }
+  Matrix4 _initialMatrix() => _transformation.initialMatrix;
 
-  Matrix4 _initialMatrix() {
-    final s = _baseScale;
-    if ((s - 1.0).abs() < 0.001) return Matrix4.identity();
-    // Center the scaled content — scaling about the origin would
-    // anchor contain(<1) to the top-left and crop cover(>1) toward it.
-    return scaleAroundFocal(focal: _viewportCenter, scale: s);
-  }
-
-  /// Writes [m] to the transformation controller, marked as our own so
-  /// [_notifyScaleChange] can tell it apart from external writes.
-  void _writeTransform(Matrix4 m) {
-    _selfWrite = true;
-    try {
-      _transformation.value = m;
-    } finally {
-      _selfWrite = false;
-    }
-  }
-
-  void _tickAnimation() {
-    final anim = _animation;
-    if (anim != null) _writeTransform(anim.value);
-  }
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) == true;
 
   void _notifyScaleChange() {
-    // An external write (a live gesture in the viewport, or a raw
-    // write through the shared controller) takes precedence over an
-    // in-flight double-tap / reset animation — stop the animation so
-    // the two don't fight over the transform on every frame.
-    if (!_selfWrite && _animController.isAnimating) {
-      _animController.stop();
-      _animation = null;
-    }
     widget.onScaleChanged?.call(relativeScale);
-    widget.controller?._bump();
+    _bumpController();
   }
+
+  void _bumpController() => widget.controller?._bump(this);
 
   double get currentScale => xyScale(_transformation.value);
 
@@ -571,9 +524,6 @@ class _ViewfinderImageState extends State<ViewfinderImage>
     return currentScale > _baseScale + eps ? .zoomed : .initial;
   }
 
-  _SwipeSignals _allFreeSignals(ViewfinderScaleState scale) =>
-      (scale: scale, fits: true, left: true, right: true, up: true, down: true);
-
   /// Field names are the direction of the finger motion of the
   /// would-be swipe: a finger moving right reveals what lies beyond
   /// the content's *left* edge, so `right` is true when no such room
@@ -584,7 +534,16 @@ class _ViewfinderImageState extends State<ViewfinderImage>
   /// so it cannot stand in for "the content fits".
   _SwipeSignals _swipeSignals() {
     final scale = scaleState;
-    if (_viewportSize.isEmpty) return _allFreeSignals(scale);
+    if (_viewportSize.isEmpty) {
+      return (
+        scale: scale,
+        fits: true,
+        left: true,
+        right: true,
+        up: true,
+        down: true,
+      );
+    }
     const epsilon = 0.5;
     final viewport = _viewportSize;
     final bbox = contentBbox(_transformation.value, viewport);
@@ -601,28 +560,25 @@ class _ViewfinderImageState extends State<ViewfinderImage>
   }
 
   void _animateTo(Matrix4 target) {
-    // Clone defensively: the deferred retry below (and the tween) must
-    // not be shifted by a caller mutating its matrix afterwards.
+    // Clone defensively: the tween must not be shifted by a caller
+    // mutating its matrix afterwards.
     final end = target.clone();
-    if (_deferUntilLayout(() => _animateTo(end))) return;
     // Honor the platform's reduce-motion setting: jump instead of
     // animating (double-tap zoom, reset, animateToScale/Transform).
-    if (mounted && MediaQuery.maybeDisableAnimationsOf(context) == true) {
+    // Before the first layout nothing is on screen to animate yet.
+    if (_reduceMotion || !_transformation.hasViewportSize) {
       jumpToTransform(end);
       return;
     }
-    _animation =
-        _SimilarityTween(
-          // Clone the begin endpoint too, for the same reason.
-          begin: _transformation.value.clone(),
-          end: end,
-          center: _viewportCenter,
-        ).animate(
-          CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
-        );
-    _animController
-      ..reset()
-      ..forward();
+    _transformation.animateWith(
+      _SimilarityTween(
+        // Clone the begin endpoint too, for the same reason.
+        begin: _transformation.value.clone(),
+        end: end,
+        center: _viewportCenter,
+      ),
+      duration: _kAnimationDuration,
+    );
   }
 
   void _handleDoubleTapDown(TapDownDetails d) =>
@@ -648,104 +604,78 @@ class _ViewfinderImageState extends State<ViewfinderImage>
     _animateTo(_matrixForAbsScale(clamped, _lastTapLocalPos));
   }
 
-  void reset() {
-    // Defer here (not just inside _animateTo) so the initial matrix is
-    // computed against the laid-out viewport, not the empty one.
-    if (_deferUntilLayout(reset)) return;
-    _animateTo(_initialMatrix());
-  }
+  void reset() => _animateTo(_initialMatrix());
 
-  void jumpToInitial() {
-    _animController.stop();
-    _animation = null;
-    _writeTransform(_initialMatrix());
-  }
+  void jumpToInitial() => _transformation.jumpTo(_initialMatrix());
 
   void scaleTo(double scale, {Offset? focal, bool animate = true}) {
-    if (_deferUntilLayout(
-      () => scaleTo(scale, focal: focal, animate: animate),
-    )) {
-      return;
+    Matrix4 target() {
+      final clamped = (scale * _baseScale)
+          .clamp(_absMinScale, _absMaxScale)
+          .toDouble();
+      return _matrixForAbsScale(clamped, focal ?? _viewportCenter);
     }
-    final clamped = (scale * _baseScale)
-        .clamp(_absMinScale, _absMaxScale)
-        .toDouble();
-    final target = _matrixForAbsScale(clamped, focal ?? _viewportCenter);
-    if (animate) {
-      _animateTo(target);
+
+    // Before the first layout there is no center to scale around yet:
+    // apply at the layout, as `PageController.jumpToPage` does.
+    if (!_transformation.hasViewportSize) {
+      _transformation.jumpAtLayout(target);
+    } else if (animate) {
+      _animateTo(target());
     } else {
-      jumpToTransform(target);
+      jumpToTransform(target());
     }
   }
 
   Matrix4 get currentTransform => _transformation.value.clone();
 
-  void jumpToTransform(Matrix4 target) {
-    _animController.stop();
-    _animation = null;
-    // Clone: holding the caller's instance would let later mutations
-    // change the transform without a notification.
-    _writeTransform(target.clone());
-  }
+  // Clone: holding the caller's instance would let later mutations
+  // change the transform without a notification.
+  void jumpToTransform(Matrix4 target) =>
+      _transformation.jumpTo(target.clone());
 
   void animateToTransform(Matrix4 target) => _animateTo(target);
 
   double get rotationAngle => rotationOf(_transformation.value);
 
   void rotateTo(double radians, {Offset? focal, bool animate = true}) {
-    if (_deferUntilLayout(
-      () => rotateTo(radians, focal: focal, animate: animate),
-    )) {
+    Matrix4 rotated(double delta) => rotateAroundFocal(
+      base: _transformation.value.clone(),
+      focal: focal ?? _viewportCenter,
+      radians: delta,
+    );
+
+    // As [scaleTo]: the default focal needs the laid-out viewport.
+    if (!_transformation.hasViewportSize) {
+      _transformation.jumpAtLayout(() => rotated(radians - rotationAngle));
       return;
     }
     final delta = radians - rotationAngle;
     if (delta.abs() < 1e-9) return;
-    final f = focal ?? _viewportCenter;
-    final base = _transformation.value.clone();
-    if (!animate ||
-        (mounted && MediaQuery.maybeDisableAnimationsOf(context) == true)) {
-      jumpToTransform(rotateAroundFocal(base: base, focal: f, radians: delta));
+    if (!animate || _reduceMotion) {
+      jumpToTransform(rotated(delta));
       return;
     }
     // Not via _animateTo: _SimilarityTween decomposes about the
     // viewport center, which would let an off-center [focal] drift
     // mid-turn — _RotationTween keeps it pinned every frame. The
     // literal delta is honored, so targets past ±π spin full turns.
-    _animation = _RotationTween(base: base, focal: f, delta: delta).animate(
-      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
+    _transformation.animateWith(
+      _RotationTween(
+        base: _transformation.value.clone(),
+        focal: focal ?? _viewportCenter,
+        delta: delta,
+      ),
+      duration: _kAnimationDuration,
     );
-    _animController
-      ..reset()
-      ..forward();
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (ctx, constraints) {
-      final viewport = Size(constraints.maxWidth, constraints.maxHeight);
-      if (_viewportSize != viewport) {
-        // The initial matrix depends on the viewport (centering). When
-        // the content is still untouched at the old initial — first
-        // layout, device rotation, split screen — re-center it for the
-        // new geometry before this frame paints.
-        final wasAtInitial = _transformation.value == _initialMatrix();
-        _viewportSize = viewport;
-        if (wasAtInitial) {
-          _writeTransform(_initialMatrix());
-        }
-        // Recompute derived state after layout settles so controller
-        // listeners see the fresh canSwipe results.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) widget.controller?._bump();
-        });
-      }
-      return _ImageBody(
-        spec: widget,
-        transformation: _transformation,
-        onDoubleTapDown: widget.doubleTapEnabled ? _handleDoubleTapDown : null,
-        onDoubleTap: widget.doubleTapEnabled ? _handleDoubleTap : null,
-      );
-    },
+  Widget build(BuildContext context) => _ImageBody(
+    spec: widget,
+    transformation: _transformation,
+    onDoubleTapDown: widget.doubleTapEnabled ? _handleDoubleTapDown : null,
+    onDoubleTap: widget.doubleTapEnabled ? _handleDoubleTap : null,
   );
 }
 
@@ -867,7 +797,7 @@ class _ImageBody extends StatelessWidget {
   });
 
   final ViewfinderImage spec;
-  final TransformationController transformation;
+  final ViewportController transformation;
 
   /// Null with double-tap zoom off: registering a double-tap
   /// recognizer would hold every single tap for the double-tap window.
@@ -1014,7 +944,6 @@ class _ImageBody extends StatelessWidget {
           panEnabled: spec.panEnabled,
           scaleEnabled: spec.scaleEnabled,
           rotateEnabled: spec.rotateEnabled,
-          clipBehavior: .none,
           interactionEndFrictionCoefficient:
               spec.interactionEndFrictionCoefficient,
           panGate: spec.panGate,
@@ -1126,11 +1055,16 @@ class _MainImageFade extends StatefulWidget {
 }
 
 class _MainImageFadeState extends State<_MainImageFade> {
-  bool _revealed = false;
+  late bool _revealed = widget.hasFrame;
+
+  @override
+  void didUpdateWidget(covariant _MainImageFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _revealed = widget.hasFrame || (_revealed && widget.gaplessPlayback);
+  }
 
   @override
   Widget build(BuildContext context) {
-    _revealed = widget.hasFrame || (_revealed && widget.gaplessPlayback);
     return AnimatedOpacity(
       opacity: _revealed ? 1.0 : 0.0,
       duration: widget.duration,
@@ -1153,24 +1087,30 @@ class _MainImageFadeState extends State<_MainImageFade> {
 /// fresh controller per viewer.
 ///
 /// Scale and rotation commands issued before the viewer's first layout
-/// apply one frame later — the viewport center they pivot on doesn't
-/// exist yet.
+/// apply at that layout, without animation — the viewport center they
+/// pivot on doesn't exist yet.
 class ViewfinderImageController extends ChangeNotifier {
   /// Creates a detached controller. Pass it to a [ViewfinderImage] to
   /// observe and drive that image's transform.
   ViewfinderImageController();
 
   _ViewfinderImageState? _state;
-  bool _disposed = false;
   _SwipeSignals? _lastSignal;
 
   @override
   void dispose() {
-    _disposed = true;
-    // Commands are `_state?.…` — nulling makes post-dispose calls
-    // no-ops instead of driving a still-mounted image.
+    // Let go of the viewer, as `ScrollController.dispose` lets go of its
+    // positions: it no longer reports to this controller. Like
+    // `removeListener`, its later [_detach] / [_release] are allowed.
     _state = null;
+    _lastSignal = null;
     super.dispose();
+  }
+
+  /// The viewer commands go to.
+  _ViewfinderImageState? get _target {
+    assert(ChangeNotifier.debugAssertNotDisposed(this));
+    return _state;
   }
 
   // Attaching and moving do not notify: neither changes what the
@@ -1191,7 +1131,7 @@ class ViewfinderImageController extends ChangeNotifier {
   void _reattach(_ViewfinderImageState s) => _bind(s);
 
   void _bind(_ViewfinderImageState s) {
-    if (_disposed) return;
+    assert(ChangeNotifier.debugAssertNotDisposed(this));
     assert(
       _state == null || identical(_state, s),
       'A ViewfinderImageController was attached to multiple ViewfinderImage '
@@ -1206,7 +1146,6 @@ class ViewfinderImageController extends ChangeNotifier {
   /// The viewer left the tree; it may come back ([_reattach]) or end
   /// ([_release]).
   void _detach(_ViewfinderImageState s) {
-    if (_disposed) return;
     if (identical(_state, s)) _state = null;
   }
 
@@ -1215,19 +1154,19 @@ class ViewfinderImageController extends ChangeNotifier {
   /// transform — the gallery's swipe lock and dismiss gate — no longer
   /// holds, unless another viewer has since attached.
   void _release(_ViewfinderImageState s) {
-    if (_disposed) return;
     _detach(s);
+    // Nothing to retract after dispose: it cleared the last reading.
     if (_state != null || _lastSignal == null) return;
     _lastSignal = null;
     _notify();
   }
 
-  /// Called by the view whenever the transformation or viewport changes.
-  /// Coalesces per-frame ticks into a single notification per state
-  /// transition.
-  void _bump() {
-    if (_disposed) return;
-    final next = _state?._swipeSignals();
+  /// Called by the bound viewer [s] whenever its transformation or
+  /// viewport changes. Coalesces per-frame ticks into a single
+  /// notification per state transition.
+  void _bump(_ViewfinderImageState s) {
+    if (!identical(_state, s)) return;
+    final next = s._swipeSignals();
     if (next == _lastSignal) return;
     _lastSignal = next;
     _notify();
@@ -1237,11 +1176,12 @@ class ViewfinderImageController extends ChangeNotifier {
     // A content swap notifies during build (didUpdateWidget →
     // jumpToInitial → synchronous transform notify), and a viewer is
     // disposed at the end of a frame; a listener that calls setState
-    // would throw. Defer past the frame.
+    // would throw. Defer past the frame — by when the controller may be
+    // disposed, and then has no listeners.
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_disposed) notifyListeners();
+        if (hasListeners) notifyListeners();
       });
       return;
     }
@@ -1294,24 +1234,24 @@ class ViewfinderImageController extends ChangeNotifier {
   }
 
   /// Animate back to the initial transform.
-  void reset() => _state?.reset();
+  void reset() => _target?.reset();
 
   /// Jump back to the initial transform instantly, without animation.
   /// Intended for Hero-transition coherence: if the user is popping the
   /// route while zoomed, animation would leave the Hero source rect out
   /// of sync with the target; jumping avoids the glitch.
-  void jumpToInitial() => _state?.jumpToInitial();
+  void jumpToInitial() => _target?.jumpToInitial();
 
   /// Animate to a specific scale — relative to the initial baseline,
   /// like [scale] — optionally around a focal point (defaults to the
   /// viewport center).
   void animateToScale(double scale, {Offset? focal}) =>
-      _state?.scaleTo(scale, focal: focal);
+      _target?.scaleTo(scale, focal: focal);
 
   /// Like [animateToScale], without animation — for continuous
   /// controls such as a zoom slider.
   void jumpToScale(double scale, {Offset? focal}) =>
-      _state?.scaleTo(scale, focal: focal, animate: false);
+      _target?.scaleTo(scale, focal: focal, animate: false);
 
   /// Current rotation in radians (`0` = upright). Returns `0` when not
   /// attached.
@@ -1322,12 +1262,12 @@ class ViewfinderImageController extends ChangeNotifier {
   /// animation. Programmatic rotation works regardless of
   /// `rotateEnabled`, which gates only the gesture.
   void jumpToRotation(double radians, {Offset? focal}) =>
-      _state?.rotateTo(radians, focal: focal, animate: false);
+      _target?.rotateTo(radians, focal: focal, animate: false);
 
   /// Like [jumpToRotation], animated — in angle space, so the content
   /// keeps its scale throughout the turn.
   void animateToRotation(double radians, {Offset? focal}) =>
-      _state?.rotateTo(radians, focal: focal);
+      _target?.rotateTo(radians, focal: focal);
 
   /// Current transform matrix. Returns the identity when not attached.
   Matrix4 get currentTransform =>
@@ -1336,9 +1276,10 @@ class ViewfinderImageController extends ChangeNotifier {
   /// Set the transform matrix without animation. No-op when not attached.
   /// Bypasses the boundary clamp — caller is responsible for keeping the
   /// content visible.
-  void jumpToTransform(Matrix4 target) => _state?.jumpToTransform(target);
+  void jumpToTransform(Matrix4 target) => _target?.jumpToTransform(target);
 
   /// Animate to [target] using the same easing/duration as
   /// [animateToScale] / [reset]. No-op when not attached.
-  void animateToTransform(Matrix4 target) => _state?.animateToTransform(target);
+  void animateToTransform(Matrix4 target) =>
+      _target?.animateToTransform(target);
 }

@@ -65,6 +65,8 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
   double _lastReportedProgress = 0.0;
   bool _pastThreshold = false;
   late final AnimationController _release;
+  // The offset the running spring-back started from.
+  double _releaseFrom = 0;
 
   @override
   void initState() {
@@ -74,9 +76,19 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
           vsync: this,
           duration: const .new(milliseconds: 180),
         )..addListener(() {
-          setState(() => _dragOffset *= 1 - _release.value);
+          setState(
+            () => _dragOffset =
+                _releaseFrom *
+                (1 - Curves.easeOutCubic.transform(_release.value)),
+          );
           _reportProgress();
         });
+  }
+
+  /// Springs the content back to rest from where it is now.
+  void _springBack() {
+    _releaseFrom = _dragOffset;
+    _release.forward(from: 0);
   }
 
   @override
@@ -88,7 +100,7 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
         oldWidget.enabled &&
         _dragOffset != 0 &&
         !_release.isAnimating) {
-      _release.forward(from: 0);
+      _springBack();
     }
   }
 
@@ -144,24 +156,28 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
     _reportProgress();
   }
 
-  void _handleDragEnd(DragEndDetails _) {
-    if (_dragProgress() >= widget.config.threshold) {
-      // Re-arm the threshold signal: when onDismiss keeps the widget
-      // mounted, the next drag must be able to fire it again.
-      _pastThreshold = false;
-      widget.config.onDismiss();
-      // When the callback navigated (popped the route, or pushed a
-      // confirmation dialog on top), the dragged-out state feeds the
-      // exit visuals. When it did not — including a `maybePop` that
-      // no-ops — spring back so the gallery is not left displaced.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _dragOffset == 0 || _release.isAnimating) return;
-        if (ModalRoute.isCurrentOf(context) ?? true) {
-          _release.forward(from: 0);
-        }
-      });
-    } else {
-      _release.forward(from: 0);
+  Future<void> _handleDragEnd(DragEndDetails _) async {
+    if (_dragProgress() < widget.config.threshold) {
+      _springBack();
+      return;
+    }
+    // Re-arm the threshold signal: when the gallery stays, the next drag
+    // must be able to fire it again.
+    _pastThreshold = false;
+    // As `Dismissible.confirmDismiss`: the content stays dragged out
+    // while the app decides, and springs back when it declines.
+    final config = widget.config;
+    var confirmed = true;
+    if (config.confirmDismiss case final confirm?) {
+      confirmed = await confirm() ?? false;
+      if (!mounted) return;
+    }
+    if (confirmed) {
+      // The callback removes the gallery; the dragged-out state feeds
+      // the exit visuals.
+      config.onDismiss();
+    } else if (_dragOffset != 0 && !_release.isAnimating) {
+      _springBack();
     }
   }
 

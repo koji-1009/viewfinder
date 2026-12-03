@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fake_async/fake_async.dart';
@@ -916,8 +917,10 @@ void main() {
       // True while any page renders a zoomed (>1.5×) transform — the
       // outgoing page's own transform stays in the tree as it slides off.
       bool anyZoomed() => tester
-          .widgetList<Transform>(find.byType(Transform))
-          .any((t) => t.transform.getMaxScaleOnAxis() > 1.5);
+          .widgetList<ZoomableViewport>(find.byType(ZoomableViewport))
+          .any(
+            (v) => v.transformationController.value.getMaxScaleOnAxis() > 1.5,
+          );
 
       // Zoom page 0 via double-tap.
       final center = tester.getCenter(find.byType(ZoomableViewport));
@@ -3289,17 +3292,10 @@ void main() {
     );
     await settleImages(tester);
 
-    Matrix4 currentMatrix() {
-      final t = tester.widget<Transform>(
-        find
-            .descendant(
-              of: find.byType(ZoomableViewport),
-              matching: find.byType(Transform),
-            )
-            .first,
-      );
-      return t.transform;
-    }
+    Matrix4 currentMatrix() => tester
+        .widget<ZoomableViewport>(find.byType(ZoomableViewport))
+        .transformationController
+        .value;
 
     // Zoom in programmatically so the content is well past the viewport.
     imageController.animateToScale(4.0);
@@ -3882,35 +3878,120 @@ void main() {
     expect(dismissed, 1);
   });
 
-  testWidgets('ViewfinderDismiss: a dismissal whose callback does not '
-      'navigate springs back to rest', (tester) async {
-    var dismissed = 0;
-    final progress = <double>[];
-    await tester.pumpWidget(
-      TestApp(
+  group('ViewfinderDismiss.confirmDismiss', () {
+    late List<double> progress;
+    late int dismissed;
+    late Completer<bool?> answer;
+
+    // Built inside the test body: a Completer made in setUp lives outside
+    // the test's fake-async zone, so completing it would not flush on pump.
+    Widget gallery({bool overscroll = false, int itemCount = 1}) {
+      progress = [];
+      dismissed = 0;
+      answer = Completer<bool?>();
+      return TestApp(
         home: TestScaffold(
           body: Viewfinder(
-            itemCount: 1,
+            itemCount: itemCount,
+            dismissOnOverscroll: overscroll,
+            scrollPhysics: overscroll ? const BouncingScrollPhysics() : null,
             dismiss: ViewfinderDismiss(
               threshold: 0.1,
               onDismiss: () => dismissed++,
+              confirmDismiss: () => answer.future,
               onProgress: progress.add,
             ),
             itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
           ),
         ),
-      ),
-    );
-    await settleImages(tester);
+      );
+    }
 
-    final center = tester.getCenter(find.byType(Viewfinder));
-    await tester.dragFrom(center, const Offset(0, 200));
-    await tester.pumpAndSettle();
+    Future<void> dragOut(WidgetTester tester) async {
+      await tester.pumpWidget(gallery());
+      await settleImages(tester);
+      final center = tester.getCenter(find.byType(Viewfinder));
+      await tester.dragFrom(center, const Offset(0, 200));
+      await tester.pumpAndSettle();
+    }
 
-    expect(dismissed, 1);
-    // The callback neither popped nor pushed; the gallery returns to
-    // rest instead of staying dragged out.
-    expect(progress.last, 0.0);
+    testWidgets('keeps the gallery dragged out while it is pending', (
+      tester,
+    ) async {
+      await dragOut(tester);
+      expect(dismissed, 0);
+      expect(progress.last, greaterThan(0.1));
+    });
+
+    testWidgets('true dismisses, and the dragged-out state stays for the '
+        'exit visuals', (tester) async {
+      await dragOut(tester);
+      answer.complete(true);
+      await tester.pumpAndSettle();
+      expect(dismissed, 1);
+      expect(progress.last, greaterThan(0.1));
+    });
+
+    for (final declined in [false, null]) {
+      testWidgets('$declined springs the gallery back to rest', (tester) async {
+        await dragOut(tester);
+        answer.complete(declined);
+        await tester.pumpAndSettle();
+        expect(dismissed, 0);
+        expect(progress.last, 0.0);
+      });
+    }
+
+    testWidgets('a gallery that leaves while it is pending does not '
+        'dismiss', (tester) async {
+      await dragOut(tester);
+      await tester.pumpWidget(const TestApp(home: SizedBox.shrink()));
+      answer.complete(true);
+      await tester.pump();
+      expect(dismissed, 0);
+    });
+
+    testWidgets('decides Escape too', (tester) async {
+      await tester.pumpWidget(gallery());
+      await settleImages(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(dismissed, 0);
+      answer.complete(true);
+      await tester.pump();
+      expect(dismissed, 1);
+    });
+
+    testWidgets('a declined Escape does not dismiss', (tester) async {
+      await tester.pumpWidget(gallery());
+      await settleImages(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      answer.complete(false);
+      await tester.pump();
+      expect(dismissed, 0);
+    });
+
+    testWidgets('a gallery that leaves before Escape is decided does not '
+        'dismiss', (tester) async {
+      await tester.pumpWidget(gallery());
+      await settleImages(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpWidget(const TestApp(home: SizedBox.shrink()));
+      answer.complete(true);
+      await tester.pump();
+      expect(dismissed, 0);
+    });
+
+    testWidgets('decides an overscroll dismissal too', (tester) async {
+      await tester.pumpWidget(gallery(overscroll: true, itemCount: 2));
+      await settleImages(tester);
+      await tester.drag(find.byType(PageView), const Offset(300, 0));
+      await tester.pumpAndSettle();
+      expect(dismissed, 0);
+      answer.complete(true);
+      await tester.pump();
+      expect(dismissed, 1);
+    });
   });
 
   testWidgets('ViewfinderDismiss: a dismissal that navigates keeps the '

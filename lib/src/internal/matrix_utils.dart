@@ -60,6 +60,83 @@ Matrix4 rotateAroundFocal({
   );
 }
 
+/// Standard iOS rubber-band coefficient: at the edge, the user moves
+/// the content by ~`c × delta` for small `delta`, with diminishing
+/// returns as `delta → ∞`.
+const double _kRubberBandCoefficient = 0.55;
+
+/// Maps a raw over-pan distance to the elastic displacement actually
+/// shown on screen. The asymptote is the viewport dimension, so the
+/// content can never be pulled fully off-screen.
+double _rubberBand(double rawOverPan, double viewportDim) {
+  if (rawOverPan <= 0 || viewportDim <= 0) return 0;
+  return (1 - 1 / (rawOverPan * _kRubberBandCoefficient / viewportDim + 1)) *
+      viewportDim;
+}
+
+/// Translation delta that keeps one axis of the content's bbox
+/// (`min..max`) inside a viewport of [viewportDim]: content smaller
+/// than the viewport is centered; otherwise an off-edge bound is
+/// nudged back — elastically when [elastic].
+double _clampAxisDelta({
+  required double min,
+  required double max,
+  required double viewportDim,
+  required bool elastic,
+}) {
+  final extent = max - min;
+  if (extent <= viewportDim) {
+    // Content smaller than viewport on this axis → center it.
+    final toCenter = (viewportDim - extent) / 2 - min;
+    if (!elastic) return toCenter;
+    // Elastic: rubber-band around the centered position. Hard-centering
+    // here while the overflow branch below gives elastically would make
+    // the displayed position discontinuous at extent == viewportDim — a
+    // two-finger drag at the initial scale jitters d.scale across 1.0,
+    // so the content would flicker between centered and dragged on
+    // alternating frames.
+    return toCenter - toCenter.sign * _rubberBand(toCenter.abs(), viewportDim);
+  }
+  // Allow the bbox to span the full viewport; nudge back when off-edge.
+  if (min > 0) {
+    // Content's low edge pulled past the viewport's low edge.
+    return elastic ? -min + _rubberBand(min, viewportDim) : -min;
+  }
+  if (max < viewportDim) {
+    // Content's high edge pulled past the viewport's high edge.
+    final overshoot = viewportDim - max;
+    return elastic
+        ? overshoot - _rubberBand(overshoot, viewportDim)
+        : overshoot;
+  }
+  return 0;
+}
+
+/// [m] translated so the content stays inside [viewport]: centered on
+/// an axis where it fits, edge to edge where it overflows — with
+/// elastic give past the bounds when [elastic]. Returns [m] itself
+/// when it needs no change, or while [viewport] is empty.
+Matrix4 clampToViewport(Matrix4 m, Size viewport, {bool elastic = false}) {
+  if (viewport.isEmpty) return m;
+  final bbox = contentBbox(m, viewport);
+  final dx = _clampAxisDelta(
+    min: bbox.minX,
+    max: bbox.maxX,
+    viewportDim: viewport.width,
+    elastic: elastic,
+  );
+  final dy = _clampAxisDelta(
+    min: bbox.minY,
+    max: bbox.maxY,
+    viewportDim: viewport.height,
+    elastic: elastic,
+  );
+  if (dx == 0 && dy == 0) return m;
+  return m.clone()
+    ..storage[12] += dx
+    ..storage[13] += dy;
+}
+
 /// 2D scale factor of [m], derived from the X column length.
 ///
 /// Use this instead of [Matrix4.getMaxScaleOnAxis] for the photo
