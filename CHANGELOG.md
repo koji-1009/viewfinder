@@ -1,38 +1,34 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+Requires Flutter 3.50 and Dart 3.14 or later.
 
 ### API additions
 
-* `Viewfinder.of(context)` / `Viewfinder.maybeOf(context)` — the gallery's state (`ViewfinderGalleryData`: its controller and chrome controller, page count, current page, `loop`, `reverse`, pager axis, bar edge) for any widget the gallery builds: a page, `chromeOverlays`, the bar. Page content reading it builds during a Hero flight too.
+* `ViewfinderDismiss.confirmDismiss` decides whether a dismissal goes through before `onDismiss` runs — ask with a dialog, for example: `onDismiss` runs when it completes with `true`; on `false` or `null` the gallery stays and a dragged gallery springs back. It covers drag, Escape and `dismissOnOverscroll` dismissals alike. Without it, every dismissal goes through, as before.
 * `Viewfinder.thumbnailBar` takes a `ViewfinderBar`: a widget of your own in the thumbnail strip's slot. The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome.
-* `ViewfinderThumbnailStrip` — the built-in strip as a public widget, for composing it inside a `ViewfinderBar` or placing it in `chromeOverlays`.
-* `ViewfinderThumbnails.selectOnScroll` — scrub through the gallery with the strip: it snaps a tile to its centre and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls it.
-* `ViewfinderItem.pageFrameBuilder` wraps a page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image. Forwarded by `Viewfinder.images` (with the page index) and `Viewfinder.single`.
-* `Viewfinder.pageOf(context)` / `Viewfinder.maybePageOf(context)` — the state of the page around a frame or a `.child` page's content (`ViewfinderPageData`: its index, whether it is the current page, its `ViewfinderImageController`), so a frame can reset its own page's zoom.
-* `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` — the default thumbnail tile's frame (opacity, selection border, clip) and image, as public widgets, so a `ViewfinderThumbnails.custom` builder can keep the default look around other content.
-* `ViewfinderDismiss.confirmDismiss` decides whether a dismissal goes through, as `Dismissible.confirmDismiss` does: `onDismiss` runs when it completes with `true`; on `false` or `null` a dragged gallery springs back. It decides drag, Escape and `dismissOnOverscroll` dismissals alike.
+* `ViewfinderThumbnailStrip` — the built-in strip as a widget, to combine with other widgets inside a `ViewfinderBar` or to place in `chromeOverlays`.
+* `ViewfinderThumbnails.selectOnScroll` turns the strip into a scrubber: the strip snaps a tile to its centre, and the centred tile becomes the current page while the user drags, flings or wheel-scrolls it.
+* `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` — the parts of the default thumbnail tile, so a `ViewfinderThumbnails.custom` builder can keep the default look around other content, such as a blurred photo.
+* `ViewfinderItem.pageFrameBuilder` wraps a page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. Adding, removing or reshaping the frame keeps the page's zoom and loaded image. `Viewfinder.images` and `Viewfinder.single` forward it.
+* `Viewfinder.of(context)` / `Viewfinder.maybeOf(context)` give any widget the gallery builds — a page, a page frame, `chromeOverlays`, the bar — the gallery's state (`ViewfinderGalleryData`): its controllers, page count, current page, `loop`, `reverse`, pager axis and bar edge.
+* `Viewfinder.pageOf(context)` / `Viewfinder.maybePageOf(context)` give a page frame or a `.child` page's content its page (`ViewfinderPageData`): the index, whether it is the current page, and its `ViewfinderImageController`, so a frame can reset its page's zoom.
 
 ### Behaviour changes
 
-* `ViewfinderImageController` scale and rotation commands issued before the viewer's first layout apply at that layout, without animation, as `PageController.jumpToPage` does before the first layout. They used to run, animated, one frame later.
-* The commands of a disposed `ViewfinderImageController` or `ViewfinderChromeController` now fail a debug assertion, as a disposed `ChangeNotifier` does, instead of doing nothing.
-* `ViewfinderImage.onScaleChanged` for the re-centring at a new viewport size (the first layout, a rotation) fires after the frame instead of during layout.
+* `ViewfinderImageController` scale and rotation commands issued before the viewer is laid out now apply at its first layout, without animation, as `PageController.jumpToPage` does. They used to run animated one frame later.
+* Calling a disposed `ViewfinderImageController` or `ViewfinderChromeController` now fails a debug assertion, as any disposed `ChangeNotifier` does. It used to do nothing.
+* `ViewfinderImage.onScaleChanged` for the re-centring at a new viewport size (the first layout, a device rotation) fires after the frame instead of during layout.
 
 ### Bug fixes
 
-* Under `reverse: true` or an RTL `Directionality`, the thumbnail strip centred the selected tile off by the tile spacing, and with asymmetric `padding` under RTL it used the wrong side's inset. The spacing now trails each tile in scroll order and the leading inset follows the scroll direction; the default LTR layout is unchanged.
-* Turning `thumbnails` (or the page indicator / `chromeOverlays`) on or off at runtime no longer recreates the pager, which jumped back to the first page while `ViewfinderController.currentIndex` kept the old one. Turning `thumbnails` on or off no longer recreates the `chromeOverlays` either, which lost their state.
-* `ViewfinderController.jumpTo` / `animateTo` called while the gallery leaves the tree (from a descendant's `dispose`, say) no longer throw; they do nothing.
-* With `ViewfinderThumbnails(safeArea: false)`, `chromeOverlays` no longer keep the bar edge's safe-area inset in their `MediaQuery`: the inset is reduced by the bar's thickness, so an overlay's own `SafeArea` clears only the part of the inset the bar leaves uncovered.
-* The default thumbnail tile decoded every photo into a square (`ResizeImage` with both sides set), squashing non-square photos before the cover fit cropped them. It now decodes at the smallest size that covers the tile with the photo's own aspect ratio.
-* An item whose `image` is a `ResizeImage` no longer trips a debug assertion in the default thumbnail tile (a `ResizeImage` cannot wrap another); the tile decodes the photo inside it at the tile's size.
-
-### Other
-
-* Requires Flutter 3.50 and Dart 3.14 or later.
-* The test suite no longer imports `package:flutter/material.dart`; it runs on widgets-layer stand-ins for `MaterialApp`, `Scaffold` and `MaterialPageRoute`.
-* Stricter lint rules (`strict-inference`, `no_raw_types`, `always_use_package_imports`, `directives_ordering`, `prefer_final_locals` and others); the library now uses `package:` imports throughout. No behaviour change.
+* Under `reverse: true` or RTL, the thumbnail strip centred the selected tile off by the tile spacing, and with uneven `padding` under RTL it used the wrong side's inset.
+* Turning `thumbnails`, the page indicator or `chromeOverlays` on or off at runtime no longer sends the pager back to the first page, and turning `thumbnails` on or off no longer resets the state of `chromeOverlays`.
+* `ViewfinderController.jumpTo` / `animateTo` called while the gallery leaves the tree (from a descendant's `dispose`, for example) no longer throw.
+* With `ViewfinderThumbnails(safeArea: false)`, a `SafeArea` inside `chromeOverlays` no longer leaves room for the part of the inset the strip already covers.
+* The default thumbnail tile no longer squashes non-square photos: it decodes at the photo's own aspect ratio before cropping to the tile.
+* An item whose `image` is a `ResizeImage` no longer trips a debug assertion in the default thumbnail tile.
 
 ## 1.1.0
 
