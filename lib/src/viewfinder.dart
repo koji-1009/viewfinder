@@ -639,6 +639,10 @@ class _ViewfinderState extends State<Viewfinder> {
   // A navigation that is not a scrub ended the bar's scrub; scrubTo
   // refuses until the bar ends the gesture it was following.
   bool _scrubRevoked = false;
+  // The page the scrubs awaiting their end-of-scrub callback started
+  // on, and the generation that lets only the latest callback run.
+  int? _scrubSettleFrom;
+  int _scrubSettleGen = 0;
   // False from deactivate until activate: a bar's handle calls must not
   // reach ancestors (precacheImage, View.of) while the gallery is
   // leaving the tree.
@@ -815,10 +819,9 @@ class _ViewfinderState extends State<Viewfinder> {
       );
       _attachSystemUi();
     }
-    // A bar removed mid-scrub can no longer end it.
+    // A bar removed mid-scrub can no longer end it: end it here.
     if (widget.thumbnails == null && widget.thumbnailBar == null) {
-      _scrubbing = false;
-      _scrubRevoked = false;
+      _endScrub();
     }
   }
 
@@ -1069,7 +1072,7 @@ class _ViewfinderState extends State<Viewfinder> {
     position: position,
     reverse: widget.reverse,
     itemAt: _itemAt,
-    onGoTo: (index, animate) =>
+    onGoTo: (index, {required animate}) =>
         _canNavigate ? _goTo(index, animate: animate) : Future<void>.value(),
     onScrubTo: _scrubTo,
     onEndScrub: _endScrub,
@@ -1083,7 +1086,9 @@ class _ViewfinderState extends State<Viewfinder> {
       _scrubStartIndex = _currentIndex;
     }
     _chrome?.bumpAutoHide();
-    if (_clampIndex(index) != _currentIndex) {
+    // Jump even to the current page while a page turn is in flight: the
+    // scrub's page wins over the turn's target.
+    if (_clampIndex(index) != _currentIndex || _navTargetRaw != null) {
       unawaited(_goTo(index, animate: false, scrub: true));
     }
     return true;
@@ -1110,14 +1115,21 @@ class _ViewfinderState extends State<Viewfinder> {
     if (!_scrubbing) return;
     _scrubbing = false;
     if (!_canNavigate) return;
-    final start = _scrubStartIndex;
+    // Scrubs ending in one frame (a wheel notch and the snap after it)
+    // settle once, against the page the earliest of them started on.
+    _scrubSettleFrom ??= _scrubStartIndex;
+    final gen = ++_scrubSettleGen;
     // After the frame: a bar typically ends its scrub from a scroll
     // notification or its own dispose, mid-build or mid-layout.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_canNavigate || _scrubbing) return;
+      if (gen != _scrubSettleGen || !_canNavigate || _scrubbing) return;
+      final start = _scrubSettleFrom;
+      _scrubSettleFrom = null;
       _precacheAround(_currentIndex);
       if (_currentIndex != start) _announcePage(_currentIndex);
     });
+    // Nothing else may be drawing: the callback needs a frame of its own.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// The bar slot's content: [Viewfinder.thumbnailBar], or the built-in

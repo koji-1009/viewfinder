@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/position_axis.dart';
 import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 
 /// Where the thumbnail strip sits relative to the main viewer.
@@ -88,7 +89,8 @@ class ViewfinderThumbnails {
   final double spacing;
 
   /// Internal content padding for the thumbnail strip. Combined with
-  /// [safeArea] to produce the final inset.
+  /// [safeArea] to produce the final inset. With [selectOnScroll], only
+  /// its cross-axis sides apply.
   final EdgeInsets padding;
 
   /// When `true` (default), the outer edge of the strip respects the
@@ -135,14 +137,19 @@ class ViewfinderThumbnails {
   /// and only a tap changes the page.
   ///
   /// While scrubbing, the pager jumps (no animation) and
-  /// `Viewfinder.onPageChanged` fires for every page the centre
-  /// crosses; adjacent-page precaching and the screen-reader page
-  /// announcement wait until the scrub ends.
+  /// `Viewfinder.onPageChanged` fires as the centred tile changes from
+  /// frame to frame; a page skipped within one frame is not reported.
+  /// Adjacent-page precaching and the screen-reader page announcement
+  /// wait until the scrub ends (see [ViewfinderGalleryHandle.scrubTo]).
+  ///
+  /// The main-axis sides of [padding] give way to the padding that lets
+  /// the first and last tiles reach the centre; its cross-axis sides
+  /// still apply.
   final bool selectOnScroll;
 
   /// True when [position] is top or bottom. Follows [position], so it
   /// describes the `Viewfinder.thumbnails` shorthand placement only.
-  bool get isHorizontal => _isHorizontal(position);
+  bool get isHorizontal => position.runsHorizontally;
 
   /// Strip thickness on its cross axis — tile [size] plus the padding
   /// stacked across the strip, for the [position] the
@@ -154,13 +161,8 @@ class ViewfinderThumbnails {
   /// [position]: tile [size] plus the padding stacked across the strip.
   /// Excludes any safe-area inset.
   double crossExtentAt(ViewfinderThumbnailPosition position) =>
-      size + (_isHorizontal(position) ? padding.vertical : padding.horizontal);
-
-  static bool _isHorizontal(ViewfinderThumbnailPosition position) =>
-      switch (position) {
-        .top || .bottom => true,
-        .left || .right => false,
-      };
+      size +
+      (position.runsHorizontally ? padding.vertical : padding.horizontal);
 
   /// Identity tuple backing [==] and [hashCode] — one field list
   /// instead of two parallel ones (records compare and hash

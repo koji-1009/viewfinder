@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:viewfinder/src/internal/position_axis.dart';
 import 'package:viewfinder/src/thumbnails.dart';
 
 /// Lays out the gallery's layers: the full-bleed [pager], the
@@ -81,15 +82,19 @@ class _GalleryLayoutState extends State<GalleryLayout> {
 
 /// [child] with the padding and view padding on [position]'s edge
 /// reduced by [covered] (never below zero).
+///
+/// The [MediaQuery] stays in the tree when nothing is covered, so a bar
+/// growing from or shrinking to zero thickness (or turning on and off)
+/// keeps the overlays' state.
 Widget _withEdgeInsetReduced(
   BuildContext context,
   ViewfinderThumbnailPosition position,
   double covered,
   Widget child,
 ) {
-  if (covered <= 0) return child;
   final data = MediaQuery.maybeOf(context);
   if (data == null) return child;
+  if (covered <= 0) return MediaQuery(data: data, child: child);
   EdgeInsets reduce(EdgeInsets insets) => switch (position) {
     .bottom => insets.copyWith(bottom: math.max(0, insets.bottom - covered)),
     .top => insets.copyWith(top: math.max(0, insets.top - covered)),
@@ -116,7 +121,7 @@ class _GalleryLayoutDelegate extends MultiChildLayoutDelegate {
   final _BarExtent barExtent;
   final bool hasBar;
 
-  bool get _horizontal => position == .top || position == .bottom;
+  bool get _horizontal => position.runsHorizontally;
 
   @override
   void performLayout(Size size) {

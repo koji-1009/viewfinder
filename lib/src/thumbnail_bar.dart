@@ -83,13 +83,16 @@ final class ViewfinderGalleryHandle {
   final bool reverse;
 
   final ViewfinderItem Function(int index) _itemAt;
-  final Future<void> Function(int index, bool animate) _onGoTo;
+  final Future<void> Function(int index, {required bool animate}) _onGoTo;
   final bool Function(int index) _onScrubTo;
   final VoidCallback _onEndScrub;
 
-  /// The item the gallery shows at [index]. A bar that draws image
-  /// thumbnails takes the images from the app's own data, the same
-  /// data its `itemBuilder` builds items from.
+  /// The item the gallery shows at [index], as its `itemBuilder` built
+  /// it. Its per-page settings — [ViewfinderItem.semanticLabel] for a
+  /// tile's label, [ViewfinderItem.hero] — are readable here; the image
+  /// or widget it shows is not public, so a bar that draws thumbnails
+  /// takes them from the app's own data, the data its `itemBuilder`
+  /// builds items from.
   ViewfinderItem itemAt(int index) => _itemAt(index);
 
   /// Turns the gallery to [index], animated unless [animate] is
@@ -97,21 +100,23 @@ final class ViewfinderGalleryHandle {
   /// [ViewfinderController.animateTo] / [ViewfinderController.jumpTo].
   /// Ends a scrub in progress.
   Future<void> goTo(int index, {bool animate = true}) =>
-      _onGoTo(index, animate);
+      _onGoTo(index, animate: animate);
 
   /// Shows [index] at once while the user scrubs through the bar.
   ///
   /// The pager jumps without animating and `onPageChanged` fires, but
   /// adjacent-page precaching and the screen-reader announcement wait
-  /// for [endScrub]. Call it on every scroll update of the scrub, even
-  /// when the index has not changed: it also keeps the chrome's
+  /// for [endScrub]. (With `Viewfinder.allowImplicitScrolling` on, the
+  /// default, the pager still builds — and so decodes — the pages next
+  /// to each one shown.) Call it on every scroll update of the scrub,
+  /// even when the index has not changed: it also keeps the chrome's
   /// auto-hide timer from fading the bar out under the finger.
   ///
   /// Returns `false`, and does nothing, while the gallery is leaving
   /// the tree, and once a navigation that is not a scrub has ended the
-  /// scrub (see [endScrub]): the page that navigation turned to wins. The bar should stop following its
-  /// gesture, call [endScrub] when the gesture ends, and show the
-  /// current page again.
+  /// scrub (see [endScrub]): the page that navigation turned to wins.
+  /// The bar should stop following its gesture, call [endScrub] when
+  /// the gesture ends, and show the current page again.
   bool scrubTo(int index) => _onScrubTo(index);
 
   /// Ends a scrub begun with [scrubTo]: precaches around the page the

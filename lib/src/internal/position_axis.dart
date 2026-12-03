@@ -1,0 +1,10 @@
+import 'package:viewfinder/src/thumbnails.dart';
+
+/// The axis a strip or bar on this edge lays out along.
+extension PositionAxis on ViewfinderThumbnailPosition {
+  /// True for the top and bottom edges, whose bars run horizontally.
+  bool get runsHorizontally => switch (this) {
+    .top || .bottom => true,
+    .left || .right => false,
+  };
+}

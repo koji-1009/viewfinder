@@ -175,7 +175,7 @@ For the complementary "swipe past the last page to leave" gesture, see `dismissO
 
 `thumbnails: ViewfinderThumbnails(...)` overlays a strip on one edge of the full-bleed viewer, keeps the selected tile centred, and turns the page on a tap. `ViewfinderThumbnails.custom(itemBuilder: ...)` draws the tiles yourself.
 
-`selectOnScroll: true` turns the strip into a scrubber: it snaps so a tile always sits at its centre, and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls the strip. The pager jumps without animating and `onPageChanged` fires for each page crossed; precaching and the screen-reader announcement wait until the scrub ends.
+`selectOnScroll: true` turns the strip into a scrubber: it snaps so a tile always sits at its centre, and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls the strip. The pager jumps without animating and `onPageChanged` fires as the centred tile changes from frame to frame (a page skipped within one frame is not reported). Adjacent-page precaching and the screen-reader announcement wait until the scrub ends; with `allowImplicitScrolling` on (the default) the pager still builds, and so decodes, the pages next to each one shown. The strip's main-axis `padding` gives way to the padding that lets the first and last tiles reach the centre.
 
 ```dart
 Viewfinder.images(
@@ -194,7 +194,7 @@ Viewfinder(
     builder: (context, gallery) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Caption('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
+        Text('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
         ViewfinderThumbnailStrip(gallery: gallery),
       ],
     ),

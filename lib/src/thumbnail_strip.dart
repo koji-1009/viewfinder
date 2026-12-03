@@ -4,8 +4,10 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/position_axis.dart';
 import 'package:viewfinder/src/item.dart';
 import 'package:viewfinder/src/keys.dart';
 import 'package:viewfinder/src/thumbnail_bar.dart';
@@ -22,7 +24,7 @@ import 'package:viewfinder/src/thumbnails.dart';
 ///     builder: (context, gallery) => Column(
 ///       mainAxisSize: MainAxisSize.min,
 ///       children: [
-///         Caption(index: gallery.currentIndex),
+///         Text('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
 ///         ViewfinderThumbnailStrip(gallery: gallery),
 ///       ],
 ///     ),
@@ -57,10 +59,13 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   final _scrollController = ScrollController();
 
   /// True while the strip's own `jumpTo` / `animateTo` runs. The scroll
-  /// session such a call starts is dispatched synchronously inside it,
-  /// so every session that starts while this is false is the user's:
-  /// a drag, a fling, a mouse wheel, a hold-and-release.
+  /// session such a call starts is dispatched synchronously inside it.
   bool _programmaticScroll = false;
+
+  /// True from a mouse wheel event over the strip until the end of its
+  /// dispatch: the scroll it causes, and the snap after it, run
+  /// synchronously inside that dispatch.
+  bool _wheelInput = false;
 
   /// A user scroll session is in progress ([ViewfinderThumbnails
   /// .selectOnScroll] only).
@@ -77,10 +82,7 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
 
   ViewfinderThumbnailPosition get _position => widget.gallery.position;
 
-  bool get _isHorizontal => switch (_position) {
-    .top || .bottom => true,
-    .left || .right => false,
-  };
+  bool get _isHorizontal => _position.runsHorizontally;
 
   double get _extent => _config.size + _config.spacing;
 
@@ -100,6 +102,12 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   void didUpdateWidget(covariant ViewfinderThumbnailStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
     final index = widget.gallery.currentIndex;
+    if (_userScrolling && !widget.config.selectOnScroll) {
+      // Scrubbing turned off mid-session: the listener that would see
+      // the session end is gone, so end it now.
+      _userScrolling = false;
+      widget.gallery.endScrub();
+    }
     if (_userScrolling) {
       // Don't fight the finger: the strip re-centres once the session
       // ends. Note a page change the scrub did not make, so the end of
@@ -215,8 +223,13 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     switch (notification) {
-      case ScrollStartNotification():
-        _userScrolling = !_programmaticScroll;
+      case ScrollStartNotification(:final dragDetails):
+        // Only the user's own input scrubs: a drag (its coast belongs to
+        // the same session) or a mouse wheel. Not the strip's own
+        // scrolls, nor another's — a screen reader bringing a tile into
+        // view.
+        _userScrolling =
+            !_programmaticScroll && (dragDetails != null || _wheelInput);
         _lastScrubbed = null;
         _changedElsewhere = false;
       case ScrollUpdateNotification() when _userScrolling:
@@ -317,19 +330,29 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
     if (cfg.selectOnScroll) {
       strip = NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final viewport = _isHorizontal
-                ? constraints.maxWidth
-                : constraints.maxHeight;
-            return list(
-              _scrubPadding(
-                direction,
-                _padBefore(viewport),
-                _padAfter(viewport),
-              ),
-            );
+        // Sees a wheel event before the list scrolls for it: the list
+        // registers with the pointer-signal resolver, which runs once
+        // every listener on the path has seen the event.
+        child: Listener(
+          onPointerSignal: (event) {
+            if (event is! PointerScrollEvent) return;
+            _wheelInput = true;
+            scheduleMicrotask(() => _wheelInput = false);
           },
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final viewport = _isHorizontal
+                  ? constraints.maxWidth
+                  : constraints.maxHeight;
+              return list(
+                _scrubPadding(
+                  direction,
+                  _padBefore(viewport),
+                  _padAfter(viewport),
+                ),
+              );
+            },
+          ),
         ),
       );
     } else {
