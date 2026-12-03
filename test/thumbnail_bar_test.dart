@@ -531,9 +531,7 @@ void main() {
 
       /// The constraints the gallery lays its overlay slot out with.
       BoxConstraints slotConstraints() {
-        var node = tester.renderObject(
-          find.byKey(const Key('overlay')),
-        );
+        var node = tester.renderObject(find.byKey(const Key('overlay')));
         while (node.parent is! RenderCustomMultiChildLayoutBox) {
           node = node.parent!;
         }
