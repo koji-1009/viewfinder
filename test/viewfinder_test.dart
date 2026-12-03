@@ -3923,13 +3923,11 @@ void main() {
       expect(progress.last, greaterThan(0.1));
     });
 
-    testWidgets('true dismisses, and the dragged-out state stays for the '
-        'exit visuals', (tester) async {
+    testWidgets('true dismisses', (tester) async {
       await dragOut(tester);
       answer.complete(true);
       await tester.pumpAndSettle();
       expect(dismissed, 1);
-      expect(progress.last, greaterThan(0.1));
     });
 
     for (final declined in [false, null]) {
@@ -3992,6 +3990,37 @@ void main() {
       await tester.pump();
       expect(dismissed, 1);
     });
+  });
+
+  testWidgets('ViewfinderDismiss: a dismissal whose callback does not '
+      'navigate springs back to rest', (tester) async {
+    var dismissed = 0;
+    final progress = <double>[];
+    await tester.pumpWidget(
+      TestApp(
+        home: TestScaffold(
+          body: Viewfinder(
+            itemCount: 1,
+            dismiss: ViewfinderDismiss(
+              threshold: 0.1,
+              onDismiss: () => dismissed++,
+              onProgress: progress.add,
+            ),
+            itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+          ),
+        ),
+      ),
+    );
+    await settleImages(tester);
+
+    final center = tester.getCenter(find.byType(Viewfinder));
+    await tester.dragFrom(center, const Offset(0, 200));
+    await tester.pumpAndSettle();
+
+    expect(dismissed, 1);
+    // The callback neither popped nor pushed; the gallery returns to
+    // rest instead of staying dragged out.
+    expect(progress.last, 0.0);
   });
 
   testWidgets('ViewfinderDismiss: a dismissal that navigates keeps the '

@@ -173,9 +173,15 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
       if (!mounted) return;
     }
     if (confirmed) {
-      // The callback removes the gallery; the dragged-out state feeds
-      // the exit visuals.
       config.onDismiss();
+      // When the callback navigated (popped the route, or pushed a route
+      // on top), the dragged-out state feeds the exit visuals. When the
+      // gallery is still the current route, it stays on screen: return
+      // it to rest so it is not left displaced.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _dragOffset == 0 || _release.isAnimating) return;
+        if (ModalRoute.isCurrentOf(context) ?? true) _springBack();
+      }, debugLabel: 'ViewfinderDismissible.springBackIfStayed');
     } else if (_dragOffset != 0 && !_release.isAnimating) {
       _springBack();
     }

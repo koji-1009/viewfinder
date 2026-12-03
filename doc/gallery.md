@@ -28,7 +28,7 @@ Knobs on `Viewfinder` that control how pages flow.
 
 `ViewfinderDismiss(onDismiss: …)`. Auto-disabled while zoomed. Background fades with drag.
 
-As with Flutter's `Dismissible`, `onDismiss` removes the gallery (pops the route): the gallery stays dragged out to feed the exit visuals. To decide first — ask with a dialog, or stay on a route that cannot pop — return the answer from `confirmDismiss`; on `false` the gallery springs back.
+`onDismiss` owns leaving the gallery (popping the route). When it navigates away, the gallery stays dragged out to feed the exit visuals; when it does not, the gallery springs back to rest. To decide before `onDismiss` runs — ask with a dialog, say — return the answer from `confirmDismiss`; on `false` the gallery springs back and `onDismiss` does not run.
 
 ```dart
 ViewfinderDismiss(
