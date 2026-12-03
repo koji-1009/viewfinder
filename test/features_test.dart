@@ -1198,9 +1198,9 @@ void main() {
     );
     await settleImages(tester);
 
-    final image =
-        tester.widget(find.byWidgetPredicate((w) => w is ViewfinderImage))
-            as ViewfinderImage;
+    final image = tester.widget(
+      find.byWidgetPredicate((w) => w is ViewfinderImage),
+    ) as ViewfinderImage;
     expect(image.doubleTapScales, const [1.0, 5.0]);
   });
 

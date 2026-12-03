@@ -16,5 +16,6 @@ enum ViewfinderPanVerdict {
 }
 
 /// Decides the verdict for a pan whose finger moves toward [direction].
-typedef ViewfinderPanGate =
-    ViewfinderPanVerdict Function(AxisDirection direction);
+typedef ViewfinderPanGate = ViewfinderPanVerdict Function(
+  AxisDirection direction,
+);

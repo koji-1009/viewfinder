@@ -31,20 +31,21 @@ sealed class ViewfinderPageIndicator {
 
 /// Builds the screen-reader label for a dots indicator. See
 /// [ViewfinderPageIndicatorDots.semanticLabelBuilder].
-typedef ViewfinderPageIndicatorSemanticLabelBuilder =
-    String Function(int currentIndex, int itemCount);
+typedef ViewfinderPageIndicatorSemanticLabelBuilder = String Function(
+  int currentIndex,
+  int itemCount,
+);
 
 /// Signature for [ViewfinderPageIndicatorDots.dotsBuilder]. `reverse`
 /// is [Viewfinder.reverse] — mirror the row's order by it, the way the
 /// default dots do. RTL needs no handling: the ambient
 /// [Directionality] already mirrors layout widgets.
-typedef ViewfinderPageIndicatorDotsBuilder =
-    Widget Function(
-      BuildContext context,
-      int currentIndex,
-      int itemCount,
-      bool reverse,
-    );
+typedef ViewfinderPageIndicatorDotsBuilder = Widget Function(
+  BuildContext context,
+  int currentIndex,
+  int itemCount,
+  bool reverse,
+);
 
 /// Renders one dot per item, highlighting the current page.
 final class ViewfinderPageIndicatorDots extends ViewfinderPageIndicator {
@@ -124,8 +125,11 @@ final class ViewfinderPageIndicatorDots extends ViewfinderPageIndicator {
 
 /// Signature for [ViewfinderPageIndicatorLabel.labelBuilder] and the label
 /// portion of [ViewfinderPageIndicatorAdaptive].
-typedef ViewfinderPageIndicatorLabelBuilder =
-    Widget Function(BuildContext context, int currentIndex, int itemCount);
+typedef ViewfinderPageIndicatorLabelBuilder = Widget Function(
+  BuildContext context,
+  int currentIndex,
+  int itemCount,
+);
 
 /// Renders a single text label (default `"i / N"` pill).
 ///

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* Requires Flutter 3.50 and Dart 3.14 or later.
 * The test suite no longer imports `package:flutter/material.dart`; it runs on widgets-layer stand-ins for `MaterialApp`, `Scaffold` and `MaterialPageRoute`.
 * Stricter lint rules (`strict-inference`, `no_raw_types`, `always_use_package_imports`, `directives_ordering`, `prefer_final_locals` and others); the library now uses `package:` imports throughout. No behaviour change.
 

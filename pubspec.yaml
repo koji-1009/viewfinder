@@ -17,8 +17,8 @@ screenshots:
     path: doc/screenshots/swipe.webp
 
 environment:
-  sdk: ^3.10.0
-  flutter: ">=3.38.0"
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
