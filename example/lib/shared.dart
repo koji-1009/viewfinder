@@ -75,9 +75,8 @@ class DemoHint extends StatelessWidget {
             Expanded(
               child: Text(
                 message,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium?.copyWith(color: fg, height: 1.35),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: fg, height: 1.35),
               ),
             ),
           ],
