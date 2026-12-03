@@ -56,11 +56,12 @@ class ViewfinderDismiss {
   /// `Viewfinder.dismissOnOverscroll` — each after [confirmDismiss], when
   /// given, completes with `true`.
   ///
-  /// The widget itself does not pop the route or otherwise unmount: the
-  /// callback removes the gallery, as `Dismissible.onDismissed` removes
-  /// its widget. A dragged gallery keeps its dragged-out state to feed
-  /// the exit visuals. To decide first — ask with a dialog, or stay on a
-  /// route that cannot pop — use [confirmDismiss].
+  /// The widget itself does not pop the route or otherwise unmount — the
+  /// callback owns that step. When the callback navigates away (pops the
+  /// route, or pushes a route on top), a dragged gallery keeps its
+  /// dragged-out state to feed the exit visuals; when it does not, the
+  /// gallery springs back to rest. To decide before [onDismiss] runs —
+  /// ask with a dialog, say — use [confirmDismiss].
   final VoidCallback onDismiss;
 
   /// Decides whether the gallery is dismissed, as

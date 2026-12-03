@@ -15,7 +15,6 @@
 
 ### Behaviour changes
 
-* A drag dismissal whose `onDismiss` keeps the gallery on screen now leaves it dragged out, as `Dismissible` leaves its child until `onDismissed` removes it. The gallery used to guess after the frame whether the callback had navigated and spring back if not. To keep the gallery — a confirmation dialog, a route that cannot pop — use `confirmDismiss`.
 * `ViewfinderImageController` scale and rotation commands issued before the viewer's first layout apply at that layout, without animation, as `PageController.jumpToPage` does before the first layout. They used to run, animated, one frame later.
 * The commands of a disposed `ViewfinderImageController` or `ViewfinderChromeController` now fail a debug assertion, as a disposed `ChangeNotifier` does, instead of doing nothing.
 * `ViewfinderImage.onScaleChanged` for the re-centring at a new viewport size (the first layout, a rotation) fires after the frame instead of during layout.
