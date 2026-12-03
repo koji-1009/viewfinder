@@ -123,7 +123,9 @@ class Viewfinder extends StatefulWidget {
   /// Equivalent to passing `itemCount: images.length` and an
   /// `itemBuilder` that wraps each provider in a [ViewfinderItem]. The
   /// per-item callbacks ([loadingBuilder], [errorBuilder], [hero],
-  /// [semanticLabel], [thumbImage]) and the image-display knobs
+  /// [semanticLabel], [thumbImage], [onLongPress], [onLongPressStart],
+  /// [onSecondaryTapUp], [pageFrameBuilder] — see
+  /// [ViewfinderItem.pageFrameBuilder]) and the image-display knobs
   /// ([gaplessPlayback], [thumbCrossFadeDuration], [thumbCrossFadeCurve])
   /// apply to every page; for per-page overrides on `initialScale` /
   /// `minScale` / `maxScale` etc., use the main constructor with a
@@ -177,6 +179,7 @@ class Viewfinder extends StatefulWidget {
     void Function(int index)? onLongPress,
     void Function(int index, LongPressStartDetails details)? onLongPressStart,
     void Function(int index, TapUpDetails details)? onSecondaryTapUp,
+    ViewfinderIndexedPageFrameBuilder? pageFrameBuilder,
     Duration thumbCrossFadeDuration = const .new(milliseconds: 200),
     Curve thumbCrossFadeCurve = Curves.easeOut,
     bool gaplessPlayback = true,
@@ -199,6 +202,9 @@ class Viewfinder extends StatefulWidget {
         onSecondaryTapUp: onSecondaryTapUp == null
             ? null
             : (details) => onSecondaryTapUp(i, details),
+        pageFrameBuilder: pageFrameBuilder == null
+            ? null
+            : (context, child) => pageFrameBuilder(context, i, child),
         thumbCrossFadeDuration: thumbCrossFadeDuration,
         thumbCrossFadeCurve: thumbCrossFadeCurve,
         gaplessPlayback: gaplessPlayback,
@@ -260,6 +266,7 @@ class Viewfinder extends StatefulWidget {
     GestureLongPressCallback? onLongPress,
     GestureLongPressStartCallback? onLongPressStart,
     GestureTapUpCallback? onSecondaryTapUp,
+    ViewfinderPageFrameBuilder? pageFrameBuilder,
     ImageLoadingBuilder? loadingBuilder,
     ImageErrorWidgetBuilder? errorBuilder,
     ViewfinderController? controller,
@@ -298,6 +305,7 @@ class Viewfinder extends StatefulWidget {
         onLongPress: onLongPress,
         onLongPressStart: onLongPressStart,
         onSecondaryTapUp: onSecondaryTapUp,
+        pageFrameBuilder: pageFrameBuilder,
         loadingBuilder: loadingBuilder,
         errorBuilder: errorBuilder,
         thumbCrossFadeDuration: thumbCrossFadeDuration,

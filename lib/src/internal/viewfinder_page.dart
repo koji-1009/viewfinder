@@ -14,8 +14,10 @@ import 'package:viewfinder/src/pan_gate.dart';
 /// matching [ViewfinderImage] / [ViewfinderImage.child], threading the
 /// per-gallery defaults, the per-page transform [controller], the
 /// edge-handoff [panGate], and (only for the currently visible page)
-/// the per-item Hero. Internal — driven by `Viewfinder.build`.
-class ViewfinderPage extends StatelessWidget {
+/// the per-item Hero, and wraps the viewer in the item's
+/// [ViewfinderItem.pageFrameBuilder]. Internal — driven by
+/// `Viewfinder.build`.
+class ViewfinderPage extends StatefulWidget {
   const ViewfinderPage({
     super.key,
     required this.item,
@@ -62,7 +64,36 @@ class ViewfinderPage extends StatelessWidget {
   final ImageProvider Function(ImageProvider provider)? wrapProvider;
 
   @override
+  State<ViewfinderPage> createState() => _ViewfinderPageState();
+}
+
+class _ViewfinderPageState extends State<ViewfinderPage> {
+  // Carries the viewer across frame changes: when the item's frame
+  // appears, disappears, changes shape, or is rebuilt for new content,
+  // the framework moves the viewer subtree instead of disposing its
+  // State (live zoom, loaded image).
+  final GlobalKey _viewerKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
+    final ViewfinderPage(
+      :item,
+      :isCurrent,
+      :controller,
+      :panGate,
+      :defaultInitialScale,
+      :doubleTapScales,
+      :defaultMinScale,
+      :defaultMaxScale,
+      :rotateEnabled,
+      :interactionEndFrictionCoefficient,
+      :rubberBandPan,
+      :pageSpacing,
+      :pagerAxis,
+      :filterQuality,
+      :onWheelDelta,
+      :wrapProvider,
+    ) = widget;
     final initialScale = item.initialScale ?? defaultInitialScale;
     final effectiveMin = item.minScale ?? defaultMinScale;
     final effectiveMax = item.maxScale ?? defaultMaxScale;
@@ -118,6 +149,25 @@ class ViewfinderPage extends StatelessWidget {
         child: item.child,
       ),
     };
+
+    final viewer = KeyedSubtree(key: _viewerKey, child: page);
+    page = viewer;
+    if (item.pageFrameBuilder case final frameBuilder?) {
+      // The frame's own state follows the content, not the slot: a
+      // slot that starts showing other content (re-order, swap-in) gets
+      // a fresh frame — the same signal the viewer resets its pan/zoom
+      // on.
+      page = KeyedSubtree(
+        key: ValueKey<Object>(switch (item) {
+          ViewfinderImageItem(:final image) => (ViewfinderImageItem, image),
+          ViewfinderChildItem(:final contentKey) => (
+            ViewfinderChildItem,
+            contentKey,
+          ),
+        }),
+        child: Builder(builder: (context) => frameBuilder(context, viewer)),
+      );
+    }
 
     // Wheel-paging mode: scroll dominant along the pager axis turns
     // pages; cross-axis scroll falls to the viewer's zoom (the deeper

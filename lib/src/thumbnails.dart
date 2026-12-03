@@ -1,5 +1,6 @@
 /// @docImport 'package:viewfinder/src/thumbnail_bar.dart';
 /// @docImport 'package:viewfinder/src/thumbnail_strip.dart';
+/// @docImport 'package:viewfinder/src/thumbnail_tile.dart';
 library;
 
 import 'package:flutter/widgets.dart';
@@ -123,7 +124,10 @@ class ViewfinderThumbnails {
 
   /// Optional fully custom tile builder. When provided, [selectedBorder]
   /// and [unselectedOpacity] are skipped — the builder receives the
-  /// `selected` flag and renders the tile exactly as returned.
+  /// `selected` flag and renders the tile exactly as returned. To keep
+  /// the default look around other content (a blurred photo, a badge),
+  /// build the tile from [ViewfinderThumbnailTile] and
+  /// [ViewfinderThumbnailImage], the parts the default tile is made of.
   final ViewfinderThumbnailItemBuilder? itemBuilder;
 
   /// Builds the screen-reader label for each tile. Defaults to

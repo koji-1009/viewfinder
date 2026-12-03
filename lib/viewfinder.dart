@@ -24,5 +24,6 @@ export 'package:viewfinder/src/page_indicator.dart';
 export 'package:viewfinder/src/pan_gate.dart';
 export 'package:viewfinder/src/thumbnail_bar.dart';
 export 'package:viewfinder/src/thumbnail_strip.dart';
+export 'package:viewfinder/src/thumbnail_tile.dart';
 export 'package:viewfinder/src/thumbnails.dart';
 export 'package:viewfinder/src/viewfinder.dart';

@@ -199,6 +199,20 @@ Viewfinder(
 )
 ```
 
+The default tile is `ViewfinderThumbnailTile` (unselected opacity, selection border, clip) around `ViewfinderThumbnailImage` (decoded for the tile's size, cover fit). Build a `.custom` tile from them to keep the default look around other content:
+
+```dart
+ViewfinderThumbnails.custom(
+  itemBuilder: (context, i, selected) => ViewfinderThumbnailTile(
+    selected: selected,
+    child: ImageFiltered(
+      imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+      child: ViewfinderThumbnailImage(image: photos[i]),
+    ),
+  ),
+)
+```
+
 ### Gallery state from context
 
 Anything the gallery builds — a page, `chromeOverlays`, the bar — reads the gallery's state with `Viewfinder.of(context)` and rebuilds when it changes: the page count, the current page, `loop`, `reverse`, the pager axis, the bar's edge, the gallery's `ViewfinderController` (the app's, or the gallery's own) and its `chromeController`. A bar or overlay of your own turns the page through that controller, as the app would — the turn precaches the pages around the new one and announces it to screen readers — and calls `chromeController?.bumpAutoHide()` while the user handles it so the chrome stays up:
@@ -219,6 +233,31 @@ class PageCounter extends StatelessWidget {
 ```
 
 For the pages, `itemBuilder` gets the gallery's own `context`, outside it: read the state in the widgets the item shows. Scrubbing with jumps of your own announces every page the bar crosses; turn `announcePageChanges` off while it lasts if that is too chatty.
+
+## Page frames
+
+`pageFrameBuilder` on a `ViewfinderItem` wraps that page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. `child` is the viewer; place it exactly once. Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image, and the frame's own state is rebuilt when the slot starts showing other content.
+
+```dart
+ViewfinderItem(
+  image: photo.image,
+  hero: null, // the Hero flies the photo without the frame
+  pageFrameBuilder: photo.sensitive
+      ? (context, child) => Stack(
+          fit: StackFit.expand,
+          children: [
+            ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: ExcludeSemantics(child: child),
+            ),
+            Center(child: RevealButton(photo)),
+          ],
+        )
+      : null,
+)
+```
+
+Anything hit-testable in the frame blocks the page's own gestures (pinch, double-tap zoom, long-press) inside its rect; wrap it in `IgnorePointer` to let them through. Swiping, the chrome tap and drag-to-dismiss keep working over it. Animate only the overlay (`Stack([child, AnimatedSwitcher(child: barrier)])`), never a subtree that contains `child`. `Viewfinder.images` and `Viewfinder.single` forward `pageFrameBuilder` too.
 
 ## Page indicator
 

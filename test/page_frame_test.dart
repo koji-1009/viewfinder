@@ -1,0 +1,1117 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:viewfinder/src/internal/cover_resize_image.dart';
+import 'package:viewfinder/viewfinder.dart';
+
+import 'app_support.dart';
+import 'image_support.dart';
+
+// Tests for `ViewfinderItem.pageFrameBuilder` (per-page widgets that
+// slide with the page but do not zoom or pan) and the public thumbnail
+// tile parts (`ViewfinderThumbnailTile`, `ViewfinderThumbnailImage`).
+
+const _overlayKey = Key('overlay');
+const _childSlotKey = Key('child-slot');
+
+/// A frame with a full-page overlay above the page's viewer. The
+/// overlay is hit-testable (a `ColoredBox`) unless [ignorePointer].
+Widget _overlayFrame(
+  BuildContext context,
+  Widget child, {
+  bool ignorePointer = false,
+}) {
+  Widget overlay = const ColoredBox(
+    key: _overlayKey,
+    color: Color(0x80000000),
+    child: SizedBox.expand(),
+  );
+  if (ignorePointer) overlay = IgnorePointer(child: overlay);
+  return Stack(
+    fit: StackFit.expand,
+    children: [
+      KeyedSubtree(key: _childSlotKey, child: child),
+      overlay,
+    ],
+  );
+}
+
+ViewfinderItem _childItem(
+  int index, {
+  ViewfinderPageFrameBuilder? pageFrameBuilder,
+  GestureLongPressCallback? onLongPress,
+}) => ViewfinderItem.child(
+  contentKey: index,
+  pageFrameBuilder: pageFrameBuilder,
+  onLongPress: onLongPress,
+  child: SizedBox.expand(key: ValueKey('content-$index')),
+);
+
+Widget _app(Widget child) => TestApp(
+  home: TestScaffold(body: SizedBox(width: 400, height: 300, child: child)),
+);
+
+/// Page viewers: `ViewfinderImage` is built as one of its variant
+/// subclasses, so match by type test rather than exact runtime type.
+Finder _viewer() => find.byWidgetPredicate((w) => w is ViewfinderImage);
+
+/// The image controller of the viewer matching [finder] (default: the
+/// first page's).
+ViewfinderImageController _imageController(
+  WidgetTester tester, [
+  Finder? finder,
+]) => tester.widget<ViewfinderImage>(finder ?? _viewer().first).controller!;
+
+Future<void> _doubleTap(WidgetTester tester, Offset at) async {
+  await tester.tapAt(at);
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.tapAt(at);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pinchOut(WidgetTester tester, Offset center) async {
+  final a = await tester.startGesture(center - const Offset(20, 0));
+  final b = await tester.startGesture(center + const Offset(20, 0), pointer: 2);
+  await tester.pump();
+  for (var i = 0; i < 6; i++) {
+    await a.moveBy(const Offset(-10, 0));
+    await b.moveBy(const Offset(10, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await a.up();
+  await b.up();
+  await tester.pumpAndSettle();
+}
+
+/// A frame whose state ("revealed") survives rebuilds; tapping its
+/// button reveals it.
+class _RevealFrame extends StatefulWidget {
+  const _RevealFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_RevealFrame> createState() => _RevealFrameState();
+}
+
+class _RevealFrameState extends State<_RevealFrame> {
+  bool revealed = false;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      widget.child,
+      if (!revealed)
+        Center(
+          child: GestureDetector(
+            onTap: () => setState(() => revealed = true),
+            child: const SizedBox(
+              key: Key('reveal'),
+              width: 80,
+              height: 40,
+              child: ColoredBox(color: Color(0xFFFFFFFF)),
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+/// Inner provider for the cover-decode test: calls the decode callback
+/// it is handed, so the test sees the target-size callback the wrapper
+/// passes down.
+@immutable
+class _DecodeProbe extends ImageProvider<_DecodeProbe> {
+  const _DecodeProbe(this.buffer, this.onDecode);
+
+  final ui.ImmutableBuffer buffer;
+  final void Function(ImageDecoderCallback decode) onDecode;
+
+  @override
+  Future<_DecodeProbe> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _DecodeProbe key,
+    ImageDecoderCallback decode,
+  ) {
+    onDecode(decode);
+    return OneFrameImageStreamCompleter(
+      Future<ImageInfo>.value(ImageInfo(image: _probeImage.clone())),
+    );
+  }
+}
+
+late ui.Image _probeImage;
+
+/// Provider whose key resolves asynchronously, or fails when [fail].
+@immutable
+class _AsyncKeyImage extends ImageProvider<String> {
+  const _AsyncKeyImage(this.tag, {this.fail = false});
+
+  final String tag;
+  final bool fail;
+
+  @override
+  Future<String> obtainKey(ImageConfiguration configuration) => fail
+      ? Future<String>.error(StateError('no key'))
+      : Future<String>.value(tag);
+
+  @override
+  ImageStreamCompleter loadImage(String key, ImageDecoderCallback decode) =>
+      throw UnimplementedError();
+}
+
+/// Provider whose load fails.
+@immutable
+class _FailingLoadImage extends ImageProvider<_FailingLoadImage> {
+  const _FailingLoadImage();
+
+  @override
+  Future<_FailingLoadImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _FailingLoadImage key,
+    ImageDecoderCallback decode,
+  ) => OneFrameImageStreamCompleter(
+    Future<ImageInfo>.error(StateError('load failed')),
+  );
+}
+
+void main() {
+  late ui.ImmutableBuffer buffer;
+
+  setUpAll(() async {
+    await prepareTestImage();
+    _probeImage = await createTestImage(width: 1, height: 1);
+    buffer = await ui.ImmutableBuffer.fromUint8List(Uint8List(4));
+  });
+
+  // -------------------------------------------------------------------
+  // Layout
+  // -------------------------------------------------------------------
+
+  group('ViewfinderItem.pageFrameBuilder layout', () {
+    testWidgets('frames only the pages whose item has one, with the '
+        "page viewport's constraints", (tester) async {
+      final constraints = <int, BoxConstraints>{};
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 3,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              pageFrameBuilder: i == 1
+                  ? null
+                  : (context, child) => LayoutBuilder(
+                      builder: (context, c) {
+                        constraints[i] = c;
+                        return child;
+                      },
+                    ),
+            ),
+          ),
+        ),
+      );
+      expect(constraints.keys, isNot(contains(1)));
+      expect(constraints[0], BoxConstraints.tight(const Size(400, 300)));
+      // The pager builds the next page ahead; it is unframed.
+      expect(
+        find.byKey(const ValueKey('content-1'), skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('pageSpacing stays outside the frame', (tester) async {
+      BoxConstraints? constraints;
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 2,
+            pageSpacing: 20,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              pageFrameBuilder: (context, child) => LayoutBuilder(
+                builder: (context, c) {
+                  if (i == 0) constraints = c;
+                  return child;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(constraints, BoxConstraints.tight(const Size(380, 300)));
+    });
+
+    testWidgets('zooming the page leaves the frame where it is', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              pageFrameBuilder: (context, child) =>
+                  _overlayFrame(context, child, ignorePointer: true),
+            ),
+          ),
+        ),
+      );
+      final overlayBefore = tester.getRect(find.byKey(_overlayKey));
+      final contentBefore = tester.getRect(
+        find.byKey(const ValueKey('content-0')),
+      );
+
+      _imageController(tester).animateToScale(3);
+      await tester.pumpAndSettle();
+
+      expect(tester.getRect(find.byKey(_overlayKey)), overlayBefore);
+      final contentAfter = tester.getRect(
+        find.byKey(const ValueKey('content-0')),
+      );
+      expect(contentAfter.width, closeTo(contentBefore.width * 3, 0.5));
+    });
+
+    testWidgets('the Hero sits inside the frame child, so only the photo '
+        'flies', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            itemBuilder: (_, _) => ViewfinderItem(
+              image: memoryImage(),
+              hero: const ViewfinderHero('photo'),
+              pageFrameBuilder: _overlayFrame,
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(_childSlotKey),
+          matching: find.byType(Hero),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(_overlayKey),
+          matching: find.byType(Hero),
+        ),
+        findsNothing,
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Gestures
+  // -------------------------------------------------------------------
+
+  group('ViewfinderItem.pageFrameBuilder gestures', () {
+    Future<void> pumpGallery(
+      WidgetTester tester, {
+      required bool ignorePointer,
+    }) => tester.pumpWidget(
+      _app(
+        Viewfinder(
+          itemCount: 1,
+          itemBuilder: (_, i) => _childItem(
+            i,
+            pageFrameBuilder: (context, child) =>
+                _overlayFrame(context, child, ignorePointer: ignorePointer),
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('an opaque overlay blocks double-tap zoom', (tester) async {
+      await pumpGallery(tester, ignorePointer: false);
+      await _doubleTap(tester, tester.getCenter(find.byKey(_overlayKey)));
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.initial);
+    });
+
+    testWidgets('an IgnorePointer overlay lets double-tap zoom through', (
+      tester,
+    ) async {
+      await pumpGallery(tester, ignorePointer: true);
+      await _doubleTap(tester, tester.getCenter(find.byKey(_overlayKey)));
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.zoomed);
+    });
+
+    testWidgets('an opaque overlay blocks pinch zoom; IgnorePointer does '
+        'not', (tester) async {
+      await pumpGallery(tester, ignorePointer: false);
+      await _pinchOut(tester, tester.getCenter(find.byKey(_overlayKey)));
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.initial);
+
+      await pumpGallery(tester, ignorePointer: true);
+      await _pinchOut(tester, tester.getCenter(find.byKey(_overlayKey)));
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.zoomed);
+    });
+
+    testWidgets("an opaque overlay blocks the item's onLongPress; "
+        'IgnorePointer does not', (tester) async {
+      var longPresses = 0;
+      Future<void> pump({required bool ignorePointer}) => tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            itemBuilder: (_, i) => _childItem(
+              i,
+              onLongPress: () => longPresses++,
+              pageFrameBuilder: (context, child) =>
+                  _overlayFrame(context, child, ignorePointer: ignorePointer),
+            ),
+          ),
+        ),
+      );
+      await pump(ignorePointer: false);
+      await tester.longPressAt(tester.getCenter(find.byKey(_overlayKey)));
+      await tester.pumpAndSettle();
+      expect(longPresses, 0);
+
+      await pump(ignorePointer: true);
+      await tester.longPressAt(tester.getCenter(find.byKey(_overlayKey)));
+      await tester.pumpAndSettle();
+      expect(longPresses, 1);
+    });
+
+    testWidgets('a swipe that starts on an opaque overlay still changes '
+        'page', (tester) async {
+      final controller = ViewfinderController();
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 3,
+            controller: controller,
+            itemBuilder: (_, i) =>
+                _childItem(i, pageFrameBuilder: _overlayFrame),
+          ),
+        ),
+      );
+      await tester.dragFrom(const Offset(300, 150), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 1);
+    });
+
+    testWidgets('drag-to-dismiss still works from an opaque overlay', (
+      tester,
+    ) async {
+      var dismissed = 0;
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            dismiss: ViewfinderDismiss(
+              onDismiss: () => dismissed++,
+              threshold: 0.1,
+            ),
+            itemBuilder: (_, i) =>
+                _childItem(i, pageFrameBuilder: _overlayFrame),
+          ),
+        ),
+      );
+      await tester.dragFrom(const Offset(200, 100), const Offset(0, 250));
+      await tester.pumpAndSettle();
+      expect(dismissed, 1);
+    });
+
+    testWidgets('over an opaque overlay a tap toggles the chrome at once, '
+        'and a double-tap toggles it twice', (tester) async {
+      final chrome = ViewfinderChromeController(autoHideAfter: null);
+      addTearDown(chrome.dispose);
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            chromeController: chrome,
+            itemBuilder: (_, i) =>
+                _childItem(i, pageFrameBuilder: _overlayFrame),
+          ),
+        ),
+      );
+      final center = tester.getCenter(find.byKey(_overlayKey));
+      expect(chrome.visible, isTrue);
+
+      // No double-tap recognizer competes, so the tap needs no wait.
+      await tester.tapAt(center);
+      await tester.pump();
+      expect(chrome.visible, isFalse);
+
+      await _doubleTap(tester, center);
+      expect(chrome.visible, isFalse, reason: 'toggled twice');
+      expect(_imageController(tester).scaleState, ViewfinderScaleState.initial);
+    });
+
+    testWidgets('a page zoomed before a blocking overlay appears stays '
+        'swipe-locked until its zoom is reset', (tester) async {
+      final controller = ViewfinderController();
+      var framed = false;
+      late StateSetter setFramed;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setFramed = setState;
+              return Viewfinder(
+                itemCount: 3,
+                controller: controller,
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: framed ? _overlayFrame : null,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      _imageController(tester).animateToScale(3);
+      await tester.pumpAndSettle();
+      setFramed(() => framed = true);
+      await tester.pump();
+
+      await tester.dragFrom(const Offset(300, 150), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 0);
+
+      expect(controller.resetCurrentImage(), isTrue);
+      await tester.pumpAndSettle();
+      await tester.dragFrom(const Offset(300, 150), const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 1);
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------
+
+  group('ViewfinderItem.pageFrameBuilder state', () {
+    testWidgets('adding and removing the frame keeps the viewer and its '
+        'zoom', (tester) async {
+      var framed = false;
+      late StateSetter setFramed;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setFramed = setState;
+              return Viewfinder(
+                itemCount: 2,
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: framed ? _overlayFrame : null,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      final viewer = _viewer().first;
+      final state = tester.state(viewer);
+      _imageController(tester, viewer).animateToScale(3);
+      await tester.pumpAndSettle();
+
+      setFramed(() => framed = true);
+      await tester.pump();
+      expect(find.byKey(_overlayKey), findsWidgets);
+      expect(identical(tester.state(viewer), state), isTrue);
+      expect(
+        _imageController(tester, viewer).scaleState,
+        ViewfinderScaleState.zoomed,
+      );
+
+      setFramed(() => framed = false);
+      await tester.pump();
+      expect(find.byKey(_overlayKey), findsNothing);
+      expect(identical(tester.state(viewer), state), isTrue);
+      expect(
+        _imageController(tester, viewer).scaleState,
+        ViewfinderScaleState.zoomed,
+      );
+    });
+
+    testWidgets('changing the frame keeps the viewer', (tester) async {
+      var wide = false;
+      late StateSetter setWide;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setWide = setState;
+              return Viewfinder(
+                itemCount: 1,
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: (context, child) => wide
+                      ? Column(children: [Expanded(child: child)])
+                      : Padding(padding: const .all(8), child: child),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      final state = tester.state(_viewer());
+      setWide(() => wide = true);
+      await tester.pump();
+      expect(identical(tester.state(_viewer()), state), isTrue);
+    });
+
+    testWidgets('the frame follows the content: a reordered slot gets a '
+        'fresh frame', (tester) async {
+      var order = [0, 1];
+      late StateSetter setOrder;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setOrder = setState;
+              return Viewfinder(
+                itemCount: 2,
+                itemBuilder: (_, i) => _childItem(
+                  order[i],
+                  pageFrameBuilder: (context, child) =>
+                      _RevealFrame(child: child),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('reveal')).first);
+      await tester.pump();
+      final revealed = find.descendant(
+        of: find.byKey(ViewfinderKeys.page(0)),
+        matching: find.byKey(const Key('reveal')),
+      );
+      expect(revealed, findsNothing);
+
+      // Same slot, other content.
+      setOrder(() => order = [1, 0]);
+      await tester.pump();
+      expect(revealed, findsOneWidget);
+
+      // Unchanged content keeps its frame state.
+      await tester.tap(revealed);
+      await tester.pump();
+      setOrder(() {});
+      await tester.pump();
+      expect(revealed, findsNothing);
+    });
+
+    testWidgets('an AnimatedSwitcher over the child (not around it) '
+        'animates the overlay without disturbing the viewer', (tester) async {
+      var shown = false;
+      late StateSetter setShown;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setShown = setState;
+              return Viewfinder(
+                itemCount: 1,
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: (context, child) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      child,
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: shown
+                            ? const ColoredBox(
+                                key: _overlayKey,
+                                color: Color(0x80000000),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      final state = tester.state(_viewer());
+      setShown(() => shown = true);
+      await tester.pump(const Duration(milliseconds: 100));
+      setShown(() => shown = false);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(identical(tester.state(_viewer()), state), isTrue);
+    });
+
+    testWidgets('a looping two-page gallery with frames swipes without '
+        'key clashes', (tester) async {
+      final controller = ViewfinderController();
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 2,
+            loop: true,
+            controller: controller,
+            itemBuilder: (_, i) =>
+                _childItem(i, pageFrameBuilder: _overlayFrame),
+          ),
+        ),
+      );
+      for (var i = 0; i < 3; i++) {
+        await tester.dragFrom(const Offset(300, 150), const Offset(-300, 0));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+      expect(controller.currentIndex, 1);
+    });
+
+    testWidgets('keepAlivePages: toggling the frame keeps the viewer', (
+      tester,
+    ) async {
+      var framed = false;
+      late StateSetter setFramed;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setFramed = setState;
+              return Viewfinder(
+                itemCount: 3,
+                keepAlivePages: true,
+                itemBuilder: (_, i) => _childItem(
+                  i,
+                  pageFrameBuilder: framed ? _overlayFrame : null,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      final viewer = _viewer().first;
+      final state = tester.state(viewer);
+      setFramed(() => framed = true);
+      await tester.pump();
+      setFramed(() => framed = false);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(identical(tester.state(viewer), state), isTrue);
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Forwarding
+  // -------------------------------------------------------------------
+
+  group('pageFrameBuilder forwarding', () {
+    testWidgets('Viewfinder.images passes each page its index', (tester) async {
+      final framed = <int>{};
+      await tester.pumpWidget(
+        _app(
+          Viewfinder.images(
+            [memoryImage('a'), memoryImage('b'), memoryImage('c')],
+            pageFrameBuilder: (context, index, child) {
+              framed.add(index);
+              return child;
+            },
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(framed, containsAll([0, 1]));
+      expect(framed, isNot(contains(2)));
+    });
+
+    testWidgets('Viewfinder.single forwards its frame', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder.single(
+            image: memoryImage(),
+            pageFrameBuilder: _overlayFrame,
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(find.byKey(_overlayKey), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(_childSlotKey), matching: _viewer()),
+        findsOneWidget,
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Thumbnail tile parts
+  // -------------------------------------------------------------------
+
+  group('Thumbnail tile parts', () {
+    Finder tileOf(int index) => find.descendant(
+      of: find.byKey(ViewfinderKeys.thumbnail(index)),
+      matching: find.byType(ViewfinderThumbnailTile),
+    );
+
+    testWidgets('the default tile is a ViewfinderThumbnailTile around a '
+        'ViewfinderThumbnailImage, filling the tile square', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder.images([
+            memoryImage('a'),
+            memoryImage('b'),
+          ], thumbnails: const ViewfinderThumbnails()),
+        ),
+      );
+      await settleImages(tester);
+      expect(tester.getSize(tileOf(0)), const Size(56, 56));
+      expect(
+        tester.widget<ViewfinderThumbnailTile>(tileOf(0)).selected,
+        isTrue,
+      );
+      expect(
+        tester.widget<ViewfinderThumbnailTile>(tileOf(1)).selected,
+        isFalse,
+      );
+      expect(
+        find.descendant(
+          of: tileOf(0),
+          matching: find.byType(ViewfinderThumbnailImage),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("the default tile forwards the config's border and "
+        'opacity', (tester) async {
+      const border = Border.fromBorderSide(
+        BorderSide(color: Color(0xFFFF0000), width: 3),
+      );
+      await tester.pumpWidget(
+        _app(
+          Viewfinder.images(
+            [memoryImage('a'), memoryImage('b')],
+            thumbnails: const ViewfinderThumbnails(
+              selectedBorder: border,
+              unselectedOpacity: 0.3,
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      final tile = tester.widget<ViewfinderThumbnailTile>(tileOf(0));
+      expect(tile.selectedBorder, border);
+      expect(tile.unselectedOpacity, 0.3);
+    });
+
+    testWidgets('a child item keeps drawing its child in the default tile', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 2,
+            thumbnails: const ViewfinderThumbnails(),
+            itemBuilder: (_, i) => _childItem(i),
+          ),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: tileOf(0),
+          matching: find.byKey(const ValueKey('content-0')),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(ViewfinderThumbnailImage), findsNothing);
+    });
+
+    testWidgets('ViewfinderThumbnailTile: opacity, foreground border on '
+        'the selected tile, clip', (tester) async {
+      Future<void> pump({required bool selected}) => tester.pumpWidget(
+        Center(
+          child: SizedBox.square(
+            dimension: 56,
+            child: ViewfinderThumbnailTile(
+              selected: selected,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      await pump(selected: true);
+      expect(
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+        1.0,
+      );
+      final box = tester.widget<DecoratedBox>(find.byType(DecoratedBox));
+      expect(box.position, DecorationPosition.foreground);
+      expect(
+        (box.decoration as BoxDecoration).border,
+        const Border.fromBorderSide(
+          BorderSide(color: Color(0xFFFFFFFF), width: 2),
+        ),
+      );
+      expect(find.byType(ClipRect), findsOneWidget);
+
+      await pump(selected: false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+        0.55,
+      );
+      expect(
+        (tester.widget<DecoratedBox>(find.byType(DecoratedBox)).decoration
+                as BoxDecoration)
+            .border,
+        isNull,
+      );
+    });
+
+    testWidgets('a .custom builder composing the parts keeps the border '
+        'and opacity around a decorated image', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder.images(
+            [memoryImage('a'), memoryImage('b')],
+            thumbnails: ViewfinderThumbnails.custom(
+              itemBuilder: (context, i, selected) => ViewfinderThumbnailTile(
+                selected: selected,
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+                  child: ViewfinderThumbnailImage(image: memoryImage('$i')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(tester.getSize(tileOf(0)), const Size(56, 56));
+      expect(
+        find.descendant(of: tileOf(0), matching: find.byType(ImageFiltered)),
+        findsOneWidget,
+      );
+      final opacities = [0, 1].map(
+        (i) => tester
+            .widget<AnimatedOpacity>(
+              find.descendant(
+                of: tileOf(i),
+                matching: find.byType(AnimatedOpacity),
+              ),
+            )
+            .opacity,
+      );
+      expect(opacities, [1.0, 0.55]);
+    });
+
+    testWidgets('ViewfinderThumbnailImage decodes at its side × the device '
+        'pixel ratio, cover-preserving', (tester) async {
+      final image = memoryImage('a');
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 2),
+          child: Center(
+            child: SizedBox.square(
+              dimension: 50,
+              child: ViewfinderThumbnailImage(image: image),
+            ),
+          ),
+        ),
+      );
+      final widget = tester.widget<Image>(find.byType(Image));
+      final provider = widget.image as CoverResizeImage;
+      expect(provider.imageProvider, image);
+      expect(provider.size, 100);
+      expect(widget.fit, BoxFit.cover);
+      expect(widget.gaplessPlayback, isTrue);
+    });
+
+    testWidgets('ViewfinderThumbnailImage leaves an unbounded image '
+        'undecoded-to-size', (tester) async {
+      final image = memoryImage('a');
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: UnconstrainedBox(
+            child: ViewfinderThumbnailImage(image: image),
+          ),
+        ),
+      );
+      expect(tester.widget<Image>(find.byType(Image)).image, image);
+    });
+
+    testWidgets('ViewfinderThumbnailImage: a 12 %-white placeholder by '
+        'default on error, or the given errorBuilder', (tester) async {
+      await tester.pumpWidget(
+        Center(
+          child: SizedBox.square(
+            dimension: 50,
+            child: ViewfinderThumbnailImage(image: memoryImage()),
+          ),
+        ),
+      );
+      final context = tester.element(find.byType(Image));
+      final fallback = tester.widget<Image>(find.byType(Image)).errorBuilder!(
+        context,
+        Object(),
+        null,
+      );
+      expect((fallback as ColoredBox).color, const Color(0x1FFFFFFF));
+
+      const custom = SizedBox(key: Key('error'));
+      await tester.pumpWidget(
+        Center(
+          child: SizedBox.square(
+            dimension: 50,
+            child: ViewfinderThumbnailImage(
+              image: memoryImage(),
+              errorBuilder: (_, _, _) => custom,
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.widget<Image>(find.byType(Image)).errorBuilder!(
+          context,
+          Object(),
+          null,
+        ),
+        same(custom),
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Cover-preserving decode
+  // -------------------------------------------------------------------
+
+  group('CoverResizeImage', () {
+    Future<ui.TargetImageSizeCallback> targetSizeOf(
+      WidgetTester tester,
+      int size,
+    ) async {
+      ui.TargetImageSizeCallback? captured;
+      final provider = CoverResizeImage(
+        _DecodeProbe(buffer, (decode) => decode(buffer).ignore()),
+        size: size,
+      );
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      provider.loadImage(key, (buffer, {getTargetSize}) {
+        captured = getTargetSize;
+        return Completer<ui.Codec>().future;
+      });
+      // The wrapper hands the callback down synchronously.
+      return captured!;
+    }
+
+    testWidgets('targets the smallest size that covers the square, keeping '
+        'the aspect ratio', (tester) async {
+      final target = await targetSizeOf(tester, 40);
+      final landscape = target(400, 200);
+      expect((landscape.width, landscape.height), (80, 40));
+      final portrait = target(200, 400);
+      expect((portrait.width, portrait.height), (40, 80));
+      final square = target(1000, 1000);
+      expect((square.width, square.height), (40, 40));
+      // Rounds the long side up, so the cover fit never falls short.
+      final odd = target(301, 200);
+      expect((odd.width, odd.height), (61, 40));
+    });
+
+    testWidgets('never upscales', (tester) async {
+      final target = await targetSizeOf(tester, 168);
+      final small = target(100, 50);
+      expect((small.width, small.height), (null, null));
+      final oneSideSmall = target(400, 100);
+      expect((oneSideSmall.width, oneSideSmall.height), (null, null));
+    });
+
+    test(
+      'an asynchronously keyed provider still yields the resized key',
+      () async {
+        final key = await const CoverResizeImage(
+          _AsyncKeyImage('a'),
+          size: 10,
+        ).obtainKey(ImageConfiguration.empty);
+        expect(
+          key,
+          await const CoverResizeImage(
+            _AsyncKeyImage('a'),
+            size: 10,
+          ).obtainKey(ImageConfiguration.empty),
+        );
+        expect(
+          key,
+          isNot(
+            await const CoverResizeImage(
+              _AsyncKeyImage('a'),
+              size: 11,
+            ).obtainKey(ImageConfiguration.empty),
+          ),
+        );
+      },
+    );
+
+    test("a failing key future fails the wrapper's key", () {
+      expect(
+        const CoverResizeImage(
+          _AsyncKeyImage('a', fail: true),
+          size: 10,
+        ).obtainKey(ImageConfiguration.empty),
+        throwsStateError,
+      );
+    });
+
+    testWidgets('a failed load is evicted from the image cache', (
+      tester,
+    ) async {
+      const provider = CoverResizeImage(_FailingLoadImage(), size: 10);
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      Object? reported;
+      provider
+          .resolve(ImageConfiguration.empty)
+          .addListener(
+            ImageStreamListener((_, _) {}, onError: (e, _) => reported = e),
+          );
+      await tester.pump();
+      await tester.pump();
+      expect(reported, isA<StateError>());
+      expect(
+        PaintingBinding.instance.imageCache.statusForKey(key).untracked,
+        isTrue,
+      );
+    });
+
+    test('toString names the provider and the size', () {
+      expect(
+        CoverResizeImage(memoryImage('a'), size: 10).toString(),
+        allOf(startsWith('CoverResizeImage('), endsWith('size: 10)')),
+      );
+    });
+
+    test('equality follows the provider and the size', () {
+      final a = memoryImage('a');
+      expect(CoverResizeImage(a, size: 10), CoverResizeImage(a, size: 10));
+      expect(
+        CoverResizeImage(a, size: 10).hashCode,
+        CoverResizeImage(a, size: 10).hashCode,
+      );
+      expect(
+        CoverResizeImage(a, size: 10),
+        isNot(CoverResizeImage(a, size: 11)),
+      );
+      expect(
+        CoverResizeImage(a, size: 10),
+        isNot(CoverResizeImage(memoryImage('b'), size: 10)),
+      );
+    });
+  });
+}

@@ -6,11 +6,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/widgets.dart';
-import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/gallery_internals.dart';
 import 'package:viewfinder/src/internal/position_axis.dart';
 import 'package:viewfinder/src/item.dart';
 import 'package:viewfinder/src/keys.dart';
+import 'package:viewfinder/src/thumbnail_tile.dart';
 import 'package:viewfinder/src/thumbnails.dart';
 import 'package:viewfinder/src/viewfinder.dart';
 
@@ -308,7 +308,6 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
     final cfg = _config;
     final gallery = _gallery;
     final itemBuilder = _internals.itemBuilder;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
     final direction = _axisDirection(context);
     final tileSpacing = _tileSpacing(direction);
 
@@ -328,7 +327,6 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
         item: itemBuilder(context, i),
         index: i,
         selected: i == gallery.currentIndex,
-        dpr: dpr,
         spacing: tileSpacing,
         onTap: () => gallery.controller.animateTo(i),
       ),
@@ -513,7 +511,6 @@ class _ThumbnailTile extends StatelessWidget {
     required this.item,
     required this.index,
     required this.selected,
-    required this.dpr,
     required this.spacing,
     required this.onTap,
   });
@@ -522,7 +519,6 @@ class _ThumbnailTile extends StatelessWidget {
   final ViewfinderItem item;
   final int index;
   final bool selected;
-  final double dpr;
   final EdgeInsets spacing;
   final VoidCallback onTap;
 
@@ -534,7 +530,6 @@ class _ThumbnailTile extends StatelessWidget {
         config: config,
         item: item,
         selected: selected,
-        dpr: dpr,
       ),
     };
     return Padding(
@@ -551,55 +546,40 @@ class _ThumbnailTile extends StatelessWidget {
   }
 }
 
+/// The default tile: the public tile parts, so a `.custom` builder can
+/// rebuild the same look around other content.
 class _DefaultThumbnailTile extends StatelessWidget {
   const _DefaultThumbnailTile({
     required this.config,
     required this.item,
     required this.selected,
-    required this.dpr,
   });
 
   final ViewfinderThumbnails config;
   final ViewfinderItem item;
   final bool selected;
-  final double dpr;
 
   @override
   Widget build(BuildContext context) {
-    // Thumbnails are visually constrained to `config.size` logical px on
-    // both axes, so we decode at that size × DPR regardless of the
-    // source resolution. The main viewer's decode size is left alone.
-    final thumbPx = (config.size * dpr).ceil();
-    final img = switch (item) {
-      ViewfinderImageItem(:final image) => Image(
-        image: ResizeImage(image, width: thumbPx, height: thumbPx),
-        fit: .cover,
-        gaplessPlayback: true,
-        errorBuilder:
-            config.errorBuilder ??
-            (_, _, _) => const ColoredBox(color: colors.white12),
+    // The image decodes for the tile's own size × DPR, not the source
+    // resolution. The main viewer's decode size is left alone.
+    final content = switch (item) {
+      ViewfinderImageItem(:final image) => ViewfinderThumbnailImage(
+        image: image,
+        errorBuilder: config.errorBuilder,
       ),
       ViewfinderChildItem(:final child) => child,
     };
     // The single sizer for the tile — both branches and the border /
-    // clip below inherit its tight constraints.
+    // clip inherit its tight constraints.
     return SizedBox(
       width: config.size,
       height: config.size,
-      child: AnimatedOpacity(
-        duration: const .new(milliseconds: 150),
-        opacity: selected ? 1.0 : config.unselectedOpacity,
-        child: DecoratedBox(
-          // Foreground, so the selection border stays visible over a
-          // cover-fit image.
-          position: .foreground,
-          decoration: BoxDecoration(
-            border: selected ? config.selectedBorder : null,
-          ),
-          // A small source decodes below the tile size (ResizeImage
-          // never upscales), so the cover fit can paint past the tile.
-          child: ClipRect(child: img),
-        ),
+      child: ViewfinderThumbnailTile(
+        selected: selected,
+        selectedBorder: config.selectedBorder,
+        unselectedOpacity: config.unselectedOpacity,
+        child: content,
       ),
     );
   }
