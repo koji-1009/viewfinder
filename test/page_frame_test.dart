@@ -1545,8 +1545,8 @@ void main() {
       expect(opacities, [1.0, 0.55]);
     });
 
-    testWidgets('ViewfinderThumbnailImage decodes at its side × the device '
-        'pixel ratio, cover-preserving', (tester) async {
+    testWidgets('ViewfinderThumbnailImage covers its side in logical '
+        'pixels, cover-preserving', (tester) async {
       final image = memoryImage('a');
       await tester.pumpWidget(
         MediaQuery(
@@ -1562,13 +1562,15 @@ void main() {
       final widget = tester.widget<Image>(find.byType(Image));
       final provider = widget.image as CoverResizeImage;
       expect(provider.imageProvider, image);
-      expect(provider.size, 100);
+      expect(provider.size, 50);
       expect(widget.fit, BoxFit.cover);
       expect(widget.gaplessPlayback, isTrue);
     });
 
     testWidgets('ViewfinderThumbnailImage decodes a 2:1 photo at 2:1, its '
-        'short side covering the tile', (tester) async {
+        'short side covering the tile at the device pixel ratio', (
+      tester,
+    ) async {
       final png = await tester.runAsync(() async {
         final source = await createTestImage(width: 400, height: 200);
         final data = await source.toByteData(format: ui.ImageByteFormat.png);
@@ -1596,8 +1598,9 @@ void main() {
       expect((decoded!.width, decoded.height), (200, 100));
     });
 
-    testWidgets('ViewfinderThumbnailImage decodes a zero-size tile at 1 px, '
-        'not in full', (tester) async {
+    testWidgets('ViewfinderThumbnailImage still resizes a zero-size tile', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         Center(
           child: SizedBox.shrink(
@@ -1607,7 +1610,7 @@ void main() {
       );
       final provider =
           tester.widget<Image>(find.byType(Image)).image as CoverResizeImage;
-      expect(provider.size, 1);
+      expect(provider.size, 0);
     });
 
     testWidgets('ViewfinderThumbnailImage decodes the photo inside a '
@@ -1690,14 +1693,17 @@ void main() {
   group('CoverResizeImage', () {
     Future<ui.TargetImageSizeCallback> targetSizeOf(
       WidgetTester tester,
-      int size,
-    ) async {
+      double size, {
+      double? devicePixelRatio,
+    }) async {
       ui.TargetImageSizeCallback? captured;
       final provider = CoverResizeImage(
         _DecodeProbe(buffer, (decode) => decode(buffer).ignore()),
         size: size,
       );
-      final key = await provider.obtainKey(ImageConfiguration.empty);
+      final key = await provider.obtainKey(
+        ImageConfiguration(devicePixelRatio: devicePixelRatio),
+      );
       provider.loadImage(key, (buffer, {getTargetSize}) {
         captured = getTargetSize;
         return Completer<ui.Codec>().future;
@@ -1718,6 +1724,23 @@ void main() {
       // Rounds the long side up, so the cover fit never falls short.
       final odd = target(301, 200);
       expect((odd.width, odd.height), (61, 40));
+    });
+
+    testWidgets("takes its size in logical pixels, at the configuration's "
+        'device pixel ratio', (tester) async {
+      final target = await targetSizeOf(tester, 20, devicePixelRatio: 2);
+      final landscape = target(400, 200);
+      expect((landscape.width, landscape.height), (80, 40));
+      // A fractional physical size rounds up.
+      final fractional = await targetSizeOf(tester, 20.2, devicePixelRatio: 2);
+      final square = fractional(1000, 1000);
+      expect((square.width, square.height), (41, 41));
+    });
+
+    testWidgets('a zero size decodes at 1 px, not in full', (tester) async {
+      final target = await targetSizeOf(tester, 0, devicePixelRatio: 3);
+      final landscape = target(400, 200);
+      expect((landscape.width, landscape.height), (2, 1));
     });
 
     testWidgets('never upscales', (tester) async {
@@ -1806,7 +1829,7 @@ void main() {
     test('toString names the provider and the size', () {
       expect(
         CoverResizeImage(memoryImage('a'), size: 10).toString(),
-        allOf(startsWith('CoverResizeImage('), endsWith('size: 10)')),
+        allOf(startsWith('CoverResizeImage('), endsWith('size: 10.0)')),
       );
     });
 

@@ -1167,14 +1167,15 @@ class _ViewfinderState extends State<Viewfinder> {
     if (m == null) return provider;
     final size = MediaQuery.sizeOf(context);
     if (size.isEmpty) return provider;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    // A dimension rounding to 0 would hit the engine's target-size
-    // assert; clamp to 1 px.
+    // Logical pixels: the image configuration's device pixel ratio
+    // turns them into the decode size. A dimension rounding to 0 would
+    // hit the engine's target-size assert; clamp to 1.
     return ResizeImage(
       provider,
-      width: math.max(1, (size.width * dpr * m).round()),
-      height: math.max(1, (size.height * dpr * m).round()),
+      width: math.max(1, (size.width * m).round()),
+      height: math.max(1, (size.height * m).round()),
       policy: .fit,
+      useLogicalSize: true,
     );
   }
 

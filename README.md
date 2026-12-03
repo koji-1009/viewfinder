@@ -417,7 +417,7 @@ ViewfinderItem(
 
 By default the library does **not** wrap your `ImageProvider` with `ResizeImage`. The provider you pass is the provider that decodes — at the source's native resolution. For a zoom-capable photo viewer that's usually what you want, because zoom past 1× immediately runs out of pixels otherwise.
 
-When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at viewport size × N physical pixels instead:
+When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at viewport size × N (× the device pixel ratio) instead:
 
 ```dart
 Viewfinder(
@@ -432,13 +432,15 @@ Upscaling is never forced (`ResizeImagePolicy.fit`), so small sources keep decod
 ViewfinderItem(
   image: ResizeImage(
     NetworkImage(url),
-    width: targetPx,
-    height: targetPx,
+    width: targetWidth,
+    height: targetHeight,
+    policy: ResizeImagePolicy.fit,
+    useLogicalSize: true,
   ),
 )
 ```
 
-For thumbnail-style usage at small sizes, multiply your logical pixel size by `MediaQuery.devicePixelRatioOf(context)` — `ResizeImage.width` / `.height` are interpreted as physical pixels in current Flutter.
+With `useLogicalSize: true`, `width` / `height` are logical pixels and the image's device pixel ratio turns them into the decode size, as `decodeSizeMultiplier` does; without it they are physical pixels.
 
 Other levers for very large galleries: `precacheAdjacent: 0` disables warm-up decodes entirely, and `allowImplicitScrolling: false` stops `PageView` from keeping neighbor pages built. The defaults (`1` / `true`) hold up to three decoded full-size neighbors alive around the current page — multiply that by your source resolution to estimate peak decode memory.
 

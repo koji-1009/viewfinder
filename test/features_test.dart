@@ -668,9 +668,11 @@ void main() {
         .toList();
     expect(images, isNotEmpty);
     final resize = images.first.image as ResizeImage;
-    final dpr = tester.view.devicePixelRatio;
-    expect(resize.width, (800 * dpr * 2.0).round());
-    expect(resize.height, (600 * dpr * 2.0).round());
+    // Logical pixels; the image configuration applies the device pixel
+    // ratio.
+    expect(resize.width, (800 * 2.0).round());
+    expect(resize.height, (600 * 2.0).round());
+    expect(resize.useLogicalSize, isTrue);
     expect(resize.policy, ResizeImagePolicy.fit);
   });
 

@@ -78,8 +78,8 @@ class ViewfinderThumbnailTile extends StatelessWidget {
 /// tile needs, cover-fit, with a neutral placeholder on error.
 ///
 /// The decode covers a square of the larger finite side of its
-/// constraints × the device pixel ratio, keeping the photo's aspect
-/// ratio, so a large photo does not decode at full resolution for a
+/// constraints × the device pixel ratio of the image configuration,
+/// keeping the photo's aspect ratio, so a large photo does not decode at full resolution for a
 /// 56-pixel tile. It never exceeds the photo's own size: a photo whose
 /// short side is already that small (or smaller) decodes as it is.
 /// Without a finite side (unbounded both ways) the image decodes at its
@@ -116,15 +116,10 @@ class ViewfinderThumbnailImage extends StatelessWidget {
         constraints.hasBoundedWidth ? constraints.maxWidth : 0.0,
         constraints.hasBoundedHeight ? constraints.maxHeight : 0.0,
       );
-      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
       final provider = bounded
           // The tile decodes its own size; a ResizeImage around the
-          // photo sizes it for the page, so decode the photo inside. A
-          // zero-size tile still decodes small (1 px), not in full.
-          ? CoverResizeImage(
-              contentProvider(image),
-              size: math.max(1, (side * dpr).ceil()),
-            )
+          // photo sizes it for the page, so decode the photo inside.
+          ? CoverResizeImage(contentProvider(image), size: side)
           : image;
       return Image(
         image: provider,
