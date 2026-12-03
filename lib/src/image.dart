@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/hero.dart';
 import 'package:viewfinder/src/initial_scale.dart';
+import 'package:viewfinder/src/internal/captured_scope.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/hero_shuttle.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
@@ -911,6 +912,32 @@ class _ImageBody extends StatelessWidget {
     return null;
   }
 
+  /// Flutter's own default shuttle (`Hero`'s, which is private): the
+  /// destination hero's child, its padding tweened between the two
+  /// routes'.
+  static Widget _flutterDefaultShuttle(
+    BuildContext flightContext,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext fromContext,
+    BuildContext toContext,
+  ) {
+    final toHero = toContext.widget as Hero;
+    final to = MediaQuery.maybeOf(toContext);
+    final from = MediaQuery.maybeOf(fromContext);
+    if (to == null || from == null) return toHero.child;
+    final tween = direction == HeroFlightDirection.push
+        ? EdgeInsetsTween(begin: from.padding, end: to.padding)
+        : EdgeInsetsTween(begin: to.padding, end: from.padding);
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) => MediaQuery(
+        data: to.copyWith(padding: tween.evaluate(animation)),
+        child: toHero.child,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     var content = switch (spec) {
@@ -945,11 +972,28 @@ class _ImageBody extends StatelessWidget {
         'ViewfinderHero.thumbnailFit only affects provider-backed pages; '
         'it has no effect on ViewfinderImage.child.',
       );
+      final shuttle =
+          hero.flightShuttleBuilder ??
+          _defaultShuttle(hero) ??
+          _flutterDefaultShuttle;
       content = Hero(
         tag: hero.tag,
         createRectTween: hero.createRectTween,
+        // The shuttle builds in the Overlay, outside the gallery: give it
+        // the scopes the gallery provides (`Viewfinder.of`), so content
+        // that reads them builds mid-flight too.
         flightShuttleBuilder:
-            hero.flightShuttleBuilder ?? _defaultShuttle(hero),
+            (flightContext, animation, direction, fromContext, toContext) =>
+                wrapInCapturedScopes(
+                  context,
+                  shuttle(
+                    flightContext,
+                    animation,
+                    direction,
+                    fromContext,
+                    toContext,
+                  ),
+                ),
         placeholderBuilder: hero.placeholderBuilder,
         transitionOnUserGestures: hero.transitionOnUserGestures,
         child: content,

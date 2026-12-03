@@ -1281,23 +1281,21 @@ void main() {
     testWidgets('viewport resize re-clamps a zoomed, edge-anchored '
         'transform', (tester) async {
       final controller = TransformationController();
-      var box = const Size(400, 400);
-      late StateSetter setBox;
+      final box = ValueNotifier<Size>(const Size(400, 400));
+      addTearDown(box.dispose);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
             body: Center(
-              child: StatefulBuilder(
-                builder: (_, setState) {
-                  setBox = setState;
-                  return SizedBox.fromSize(
-                    size: box,
-                    child: ZoomableViewport(
-                      transformationController: controller,
-                      child: Container(color: const Color(0xFF2196F3)),
-                    ),
-                  );
-                },
+              child: ValueListenableBuilder<Size>(
+                valueListenable: box,
+                builder: (_, size, _) => SizedBox.fromSize(
+                  size: size,
+                  child: ZoomableViewport(
+                    transformationController: controller,
+                    child: Container(color: const Color(0xFF2196F3)),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1319,7 +1317,7 @@ void main() {
       // Shrink the viewport. The old matrix leaves a 100-px gap on the
       // right (content 0..600-100 → 500... gap); the resize re-clamp
       // must nudge it back so the content still covers the viewport.
-      setBox(() => box = const Size(300, 300));
+      box.value = const Size(300, 300);
       await tester.pump();
       await tester.pump(); // post-frame re-clamp lands here
       await tester.pumpAndSettle();

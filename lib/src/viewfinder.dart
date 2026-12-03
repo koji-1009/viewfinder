@@ -10,19 +10,22 @@ import 'package:viewfinder/src/dismiss.dart';
 import 'package:viewfinder/src/hero.dart';
 import 'package:viewfinder/src/image.dart';
 import 'package:viewfinder/src/initial_scale.dart';
+import 'package:viewfinder/src/internal/captured_scope.dart';
 import 'package:viewfinder/src/internal/chrome_fade.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/dismissible.dart';
+import 'package:viewfinder/src/internal/gallery_internals.dart';
+import 'package:viewfinder/src/internal/gallery_layout.dart';
 import 'package:viewfinder/src/internal/keep_alive_page.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/page_indicator_overlay.dart';
-import 'package:viewfinder/src/internal/thumbnail_bar.dart';
-import 'package:viewfinder/src/internal/thumbnail_frame.dart';
 import 'package:viewfinder/src/internal/viewfinder_page.dart';
 import 'package:viewfinder/src/item.dart';
 import 'package:viewfinder/src/keys.dart';
 import 'package:viewfinder/src/page_indicator.dart';
 import 'package:viewfinder/src/pan_gate.dart';
+import 'package:viewfinder/src/thumbnail_bar.dart';
+import 'package:viewfinder/src/thumbnail_strip.dart';
 import 'package:viewfinder/src/thumbnails.dart';
 
 /// A swipeable gallery of zoomable photos — the main public widget.
@@ -39,6 +42,7 @@ class Viewfinder extends StatefulWidget {
     required this.itemBuilder,
     this.controller,
     this.thumbnails,
+    this.thumbnailBar,
     this.indicator,
     this.dismiss,
     this.defaultInitialScale = const .contain(),
@@ -106,6 +110,12 @@ class Viewfinder extends StatefulWidget {
          !(loop && dismissOnOverscroll),
          'A looping gallery has no first/last page to overscroll past; '
          'dismissOnOverscroll can never fire with loop: true.',
+       ),
+       assert(
+         thumbnails == null || thumbnailBar == null,
+         'thumbnails and thumbnailBar fill the same slot; pass one. To '
+         'combine the built-in strip with other widgets, build a '
+         'ViewfinderThumbnailStrip inside the thumbnailBar builder.',
        );
 
   /// Quick gallery from a flat list of [ImageProvider]s.
@@ -123,6 +133,7 @@ class Viewfinder extends StatefulWidget {
     Key? key,
     ViewfinderController? controller,
     ViewfinderThumbnails? thumbnails,
+    ViewfinderBar? thumbnailBar,
     ViewfinderPageIndicator? indicator,
     ViewfinderDismiss? dismiss,
     ViewfinderInitialScale defaultInitialScale = const .contain(),
@@ -194,6 +205,7 @@ class Viewfinder extends StatefulWidget {
       ),
       controller: controller,
       thumbnails: thumbnails,
+      thumbnailBar: thumbnailBar,
       indicator: indicator,
       dismiss: dismiss,
       defaultInitialScale: defaultInitialScale,
@@ -320,14 +332,25 @@ class Viewfinder extends StatefulWidget {
   final int itemCount;
 
   /// Builds the [ViewfinderItem] shown at the given page index.
+  ///
+  /// `context` is where the item is used: the gallery's own for its
+  /// pages and their precaching, a tile's for the built-in thumbnail
+  /// strip.
   final ViewfinderItem Function(BuildContext context, int index) itemBuilder;
 
   /// Optional [ViewfinderController] for programmatic page changes
   /// (`jumpTo` / `animateTo`) and zoom reset.
   final ViewfinderController? controller;
 
-  /// Optional thumbnail strip — see [ViewfinderThumbnails].
+  /// Optional thumbnail strip — see [ViewfinderThumbnails]. Shorthand
+  /// for a [thumbnailBar] holding a [ViewfinderThumbnailStrip] at
+  /// [ViewfinderThumbnails.position].
   final ViewfinderThumbnails? thumbnails;
+
+  /// Optional widget of your own in the thumbnail strip's slot — see
+  /// [ViewfinderBar]. It reads the gallery's state with [Viewfinder.of].
+  /// Mutually exclusive with [thumbnails].
+  final ViewfinderBar? thumbnailBar;
 
   /// Optional page indicator — see [ViewfinderPageIndicator].
   final ViewfinderPageIndicator? indicator;
@@ -534,6 +557,127 @@ class Viewfinder extends StatefulWidget {
 
   @override
   State<Viewfinder> createState() => _ViewfinderState();
+
+  /// The state of the [Viewfinder] around [context]: for the widgets the
+  /// gallery builds — its pages, [chromeOverlays], the
+  /// bar in [thumbnailBar], the page indicator. A widget that calls it
+  /// rebuilds when the state changes, the current page included.
+  ///
+  /// For the pages, [itemBuilder] gets the gallery's own `context`,
+  /// outside it: read the state in the widgets the item shows instead.
+  ///
+  /// Throws when [context] is not inside a [Viewfinder]; see [maybeOf].
+  static ViewfinderGalleryData of(BuildContext context) {
+    final data = maybeOf(context);
+    if (data == null) {
+      throw FlutterError.fromParts([
+        ErrorSummary(
+          'Viewfinder.of() called with a context that does not contain a '
+          'Viewfinder.',
+        ),
+        ErrorHint(
+          'Call it from a widget the gallery builds: a page, a '
+          'chromeOverlay, or the thumbnailBar. For the pages, itemBuilder '
+          "gets the gallery's own context, outside it.",
+        ),
+        context.describeElement('The context used was'),
+      ]);
+    }
+    return data;
+  }
+
+  /// The state of the [Viewfinder] around [context], or `null` outside
+  /// one. See [of].
+  static ViewfinderGalleryData? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_GalleryScope>()?.data;
+}
+
+/// The state of a [Viewfinder], for the widgets it builds. Read it with
+/// [Viewfinder.of].
+///
+/// A custom bar or overlay turns the page with [controller] — the same
+/// calls an app makes, which precache the pages around the new one and
+/// announce it to screen readers — and keeps the chrome on screen while
+/// the user handles it with [chromeController].
+@immutable
+final class ViewfinderGalleryData {
+  const ViewfinderGalleryData._({
+    required this.controller,
+    required this.chromeController,
+    required this.itemCount,
+    required this.currentIndex,
+    required this.loop,
+    required this.reverse,
+    required this.pagerAxis,
+    required this.barPosition,
+  });
+
+  /// The gallery's controller: [Viewfinder.controller], or the one the
+  /// gallery made when none was given. Turns the page (`jumpTo`,
+  /// `animateTo`), resets the zoom (`resetCurrentImage`), and notifies
+  /// on page changes.
+  final ViewfinderController controller;
+
+  /// [Viewfinder.chromeController], or `null` when the gallery has none
+  /// (its chrome then stays visible). A bar the user is dragging calls
+  /// [ViewfinderChromeController.bumpAutoHide] so it does not fade out
+  /// under the finger.
+  final ViewfinderChromeController? chromeController;
+
+  /// Number of pages.
+  final int itemCount;
+
+  /// Logical index of the current page.
+  final int currentIndex;
+
+  /// Whether the gallery wraps around: [Viewfinder.loop] with at least
+  /// two pages.
+  final bool loop;
+
+  /// [Viewfinder.reverse], as given. A horizontal list already follows
+  /// the ambient [Directionality], exactly as the pager does; pass this
+  /// flag to the list's own `reverse` to match the pager's order.
+  final bool reverse;
+
+  /// [Viewfinder.pagerAxis].
+  final Axis pagerAxis;
+
+  /// The edge of the bar slot ([Viewfinder.thumbnailBar], or the strip
+  /// of [Viewfinder.thumbnails]), or `null` when the gallery has none.
+  final ViewfinderThumbnailPosition? barPosition;
+
+  Object get _props => (
+    controller,
+    chromeController,
+    itemCount,
+    currentIndex,
+    loop,
+    reverse,
+    pagerAxis,
+    barPosition,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ViewfinderGalleryData && other._props == _props;
+
+  @override
+  int get hashCode => _props.hashCode;
+}
+
+/// Provides [ViewfinderGalleryData] below a gallery — to a Hero shuttle
+/// too, which builds a page's content outside it.
+class _GalleryScope extends CapturedScope {
+  const _GalleryScope({required this.data, required super.child});
+
+  final ViewfinderGalleryData data;
+
+  @override
+  bool updateShouldNotify(_GalleryScope oldWidget) => oldWidget.data != data;
+
+  @override
+  Widget rewrap(Widget child) => _GalleryScope(data: data, child: child);
 }
 
 /// Default value for [Viewfinder.swipeDragDevices]: every pointer kind.
@@ -612,10 +756,12 @@ class _ViewfinderState extends State<Viewfinder> {
   double _wheelLockedSign = 0;
   double _wheelLastAbsDelta = 0;
   int _wheelSettleGen = 0;
-  PointerScrollEvent? _lastWheelEvent;
   Timer? _wheelCooldown;
   // The chrome controller the system-UI sync is currently listening to.
   ViewfinderChromeController? _systemUiChrome;
+  // The bar's scrub in progress (see _beginScrub): while there is one,
+  // page changes skip adjacent precaching and the page announcement.
+  _GalleryScrub? _scrub;
 
   /// How many raw pages the looping pager starts in from 0 — large
   /// enough that swiping backward never reaches the hard 0 boundary
@@ -788,6 +934,23 @@ class _ViewfinderState extends State<Viewfinder> {
       );
       _attachSystemUi();
     }
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _controller._attach(this);
+  }
+
+  @override
+  void deactivate() {
+    // Leaving the tree: navigation from a descendant (a bar, a page
+    // frame, a widget's dispose) must not reach ancestors (precacheImage,
+    // View.of) now. The controller detaches, as in dispose, and the
+    // bar's scrub ends; a GlobalKey move re-attaches in activate.
+    _controller._detach(this);
+    _scrub = null;
+    super.deactivate();
   }
 
   void _swapController(Viewfinder oldWidget) {
@@ -983,13 +1146,16 @@ class _ViewfinderState extends State<Viewfinder> {
     _controller._setIndex(logical);
     if (logicalChanged) {
       widget.onPageChanged?.call(logical);
-      _announcePage(logical);
+      // A scrub announces the page it stops on, once (see _settleScrub).
+      if (_scrub == null) _announcePage(logical);
     }
     _emitScaleState(
       logical,
       _imageControllers[rawIndex]?.scaleState ?? .initial,
     );
-    _precacheAround(logical);
+    // A fast scrub crosses many pages; precaching around each would
+    // decode images nobody stops on. _settleScrub precaches instead.
+    if (_scrub == null) _precacheAround(logical);
     _pruneLoopControllers();
     _chrome?.bumpAutoHide();
   }
@@ -1010,7 +1176,47 @@ class _ViewfinderState extends State<Viewfinder> {
   int get _navBaseIndex =>
       _navTargetRaw == null ? _currentIndex : _logicalFor(_navTargetRaw!);
 
-  Future<void> _goTo(int index, {bool animate = true}) {
+  /// See [GalleryInternals.beginScrub]. A new scrub replaces the one in
+  /// progress, which stops acting.
+  GalleryScrub _beginScrub() => _scrub = _GalleryScrub(this);
+
+  /// Shows [index] at once for the scrub in progress.
+  void _scrubJump(int index) {
+    _chrome?.bumpAutoHide();
+    // Jump even to the current page while a page turn is in flight: the
+    // scrub's page wins over the turn's target.
+    if (_clampIndex(index) != _currentIndex || _navTargetRaw != null) {
+      unawaited(_goTo(index, animate: false, scrub: true));
+    }
+  }
+
+  /// The scrub that started on [startIndex] has ended: precache around
+  /// the page it stopped on, and announce that page.
+  void _settleScrub(int startIndex) {
+    _precacheAround(_currentIndex);
+    if (_currentIndex != startIndex) _announcePage(_currentIndex);
+  }
+
+  /// The bar slot's content: [Viewfinder.thumbnailBar], or the built-in
+  /// strip for [Viewfinder.thumbnails].
+  ViewfinderBar? get _resolvedBar {
+    if (widget.thumbnailBar case final bar?) return bar;
+    if (widget.thumbnails case final thumbs?) {
+      return ViewfinderBar(
+        position: thumbs.position,
+        child: ViewfinderThumbnailStrip(config: thumbs),
+      );
+    }
+    return null;
+  }
+
+  /// Turns to logical [index]. [scrub] marks the jumps a bar makes
+  /// while the user scrubs; any other navigation ends the scrub, so a
+  /// scroll update the bar sends before it rebuilds — the finger still
+  /// moving, the strip still coasting — cannot turn the page back. The
+  /// navigation precaches and announces its own page.
+  Future<void> _goTo(int index, {bool animate = true, bool scrub = false}) {
+    if (!scrub) _scrub = null;
     if (!_pageController.hasClients ||
         !_pageController.position.hasViewportDimension) {
       // The PageView's position gets its dimensions on first layout. A
@@ -1021,7 +1227,7 @@ class _ViewfinderState extends State<Viewfinder> {
       final completer = Completer<void>();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          completer.complete(_goTo(index, animate: animate));
+          completer.complete(_goTo(index, animate: animate, scrub: scrub));
         } else {
           completer.complete();
         }
@@ -1099,12 +1305,10 @@ class _ViewfinderState extends State<Viewfinder> {
   /// jumps against the tail's decay re-arms immediately; otherwise
   /// the lock lasts until the stream pauses for [_kWheelCooldown].
   ///
-  /// Called from the per-page listeners and, while the transition
-  /// animation makes those unreachable, from the outer observation
-  /// listener — [event] identity dedupes the overlap.
+  /// Called through the pointer-signal resolver, once per event, from
+  /// the per-page listeners and, while the transition animation makes
+  /// those unreachable, from the outer listener.
   void _onWheelPageDelta(PointerScrollEvent event, double delta) {
-    if (identical(event, _lastWheelEvent)) return;
-    _lastWheelEvent = event;
     if (delta == 0) return;
     if (_wheelLocked) {
       final a = delta.abs();
@@ -1174,7 +1378,14 @@ class _ViewfinderState extends State<Viewfinder> {
       event.scrollDelta,
       widget.pagerAxis,
     );
-    if (along.abs() > cross.abs()) _onWheelPageDelta(event, along);
+    if (along.abs() <= cross.abs()) return;
+    // Through the resolver, like the per-page listeners: it runs one
+    // callback per event, the first registered — a reachable page's,
+    // which is deeper and sees the event first.
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _onWheelPageDelta(event, along),
+    );
   }
 
   /// Distance the scroll position currently sits beyond its extents
@@ -1404,9 +1615,19 @@ class _ViewfinderState extends State<Viewfinder> {
     // the outgoing page has slid off screen, so the zoom unwinds unseen
     // instead of flashing mid-slide. `depth == 0` keeps it to the pager's
     // own Scrollable, ignoring any nested scroll (e.g. a page's content).
-    pageView = NotificationListener<ScrollEndNotification>(
+    //
+    // A user drag on the pager also ends a scrub a bar never ended.
+    pageView = NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification.depth == 0) _resetSettledPages();
+        if (notification.depth != 0) return false;
+        switch (notification) {
+          case ScrollStartNotification(dragDetails: _?):
+            _scrub = null;
+          case ScrollEndNotification():
+            _resetSettledPages();
+          default:
+            break;
+        }
         return false;
       },
       child: pageView,
@@ -1418,7 +1639,8 @@ class _ViewfinderState extends State<Viewfinder> {
     // — this outer listener keeps the wheel handler fed through the
     // momentum tail. Restricted by its handler to the locked/settling
     // window so idle wheel handling stays with the per-page listeners;
-    // the event-identity dedupe absorbs the overlap. Mounted
+    // the pointer-signal resolver gives an event reaching both to the
+    // page's. Mounted
     // unconditionally — gating it on the mode would recreate the
     // PageView (and every page's zoom) on a runtime mouseWheelBehavior
     // flip.
@@ -1454,7 +1676,7 @@ class _ViewfinderState extends State<Viewfinder> {
       );
     }
 
-    var body = pager;
+    final bar = _resolvedBar;
 
     final overlayChildren = <Widget>[
       if (widget.indicator case final indicator?)
@@ -1467,61 +1689,63 @@ class _ViewfinderState extends State<Viewfinder> {
       ...widget.chromeOverlays,
     ];
 
+    // The overlays sit over the same full-bleed viewer as the bar;
+    // GalleryLayout keeps them clear of the bar, whatever its
+    // thickness, and of the safe-area inset the bar leaves uncovered.
+    Widget? overlays;
     if (overlayChildren.isNotEmpty) {
-      Widget overlayStack = Stack(fit: .expand, children: overlayChildren);
-      // The thumbnail strip overlays the same full-bleed viewer; keep
-      // the indicator and chrome overlays clear of its edge. When the
-      // strip reserves a safe-area band, clear that too — SafeArea
-      // consumes the inset from the inherited MediaQuery, so overlays
-      // applying their own SafeArea don't double up.
-      if (widget.thumbnails case final t?) {
-        overlayStack = Padding(
-          padding: switch (t.position) {
-            .bottom => EdgeInsets.only(bottom: t.crossExtent),
-            .top => EdgeInsets.only(top: t.crossExtent),
-            .left => EdgeInsets.only(left: t.crossExtent),
-            .right => EdgeInsets.only(right: t.crossExtent),
-          },
-          child: overlayStack,
-        );
-        if (t.safeArea) {
-          overlayStack = SafeArea(
-            top: t.position == .top,
-            bottom: t.position == .bottom,
-            left: t.position == .left,
-            right: t.position == .right,
-            child: overlayStack,
-          );
-        }
-      }
+      overlays = Stack(fit: .expand, children: overlayChildren);
       if (_chrome case final chrome?) {
-        overlayStack = ChromeFade(
+        overlays = ChromeFade(
           chrome: chrome,
           fadeDuration: widget.chromeFadeDuration,
-          child: overlayStack,
+          child: overlays,
         );
       }
-      body = Stack(fit: .expand, children: [body, overlayStack]);
     }
 
-    if (widget.thumbnails case final thumbs?) {
-      Widget bar = ViewfinderThumbnailBar(
-        config: thumbs,
-        itemCount: widget.itemCount,
-        currentIndex: _currentIndex,
-        itemAt: _itemAt,
-        onSelect: _goTo,
-        reverse: widget.reverse,
-      );
+    Widget? barSlot;
+    if (bar != null) {
+      barSlot = BarSlotScope(position: bar.position, child: bar.child);
       if (_chrome case final chrome?) {
-        bar = ChromeFade(
+        barSlot = ChromeFade(
           chrome: chrome,
           fadeDuration: widget.chromeFadeDuration,
-          child: bar,
+          child: barSlot,
         );
       }
-      body = ThumbnailFrame(position: thumbs.position, bar: bar, child: body);
     }
+
+    Widget body = GalleryLayout(
+      position: bar?.position ?? .bottom,
+      pager: pager,
+      overlays: overlays,
+      bar: barSlot,
+    );
+
+    // Above the pager, the overlays and the bar: everything the gallery
+    // builds reads its state from here.
+    body = GalleryInternalsScope(
+      // For the built-in strip only. Equal from build to build until
+      // the items change (method tear-offs of one object are equal).
+      internals: GalleryInternals(
+        itemBuilder: widget.itemBuilder,
+        beginScrub: _beginScrub,
+      ),
+      child: _GalleryScope(
+        data: ViewfinderGalleryData._(
+          controller: _controller,
+          chromeController: _chrome,
+          itemCount: widget.itemCount,
+          currentIndex: _currentIndex,
+          loop: _loopEnabled,
+          reverse: widget.reverse,
+          pagerAxis: widget.pagerAxis,
+          barPosition: bar?.position,
+        ),
+        child: body,
+      ),
+    );
 
     // `slideType: wholePage` (default) wraps Dismissible around the
     // full body so thumbnails and overlays slide together.
@@ -1571,6 +1795,31 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 }
 
+/// A scrub of a gallery, from [_ViewfinderState._beginScrub]. It acts
+/// while it is the gallery's scrub in progress: another navigation, a
+/// newer scrub, or the gallery leaving the tree ends that.
+final class _GalleryScrub implements GalleryScrub {
+  _GalleryScrub(this._gallery) : _startIndex = _gallery._currentIndex;
+
+  final _ViewfinderState _gallery;
+  final int _startIndex;
+
+  @override
+  bool get isActive => identical(_gallery._scrub, this);
+
+  @override
+  void jumpTo(int index) {
+    if (isActive) _gallery._scrubJump(index);
+  }
+
+  @override
+  void end() {
+    if (!isActive) return;
+    _gallery._scrub = null;
+    _gallery._settleScrub(_startIndex);
+  }
+}
+
 /// Controls a [Viewfinder] and publishes the current page index.
 class ViewfinderController extends ChangeNotifier {
   /// Creates a controller starting at [initialIndex].
@@ -1600,13 +1849,19 @@ class ViewfinderController extends ChangeNotifier {
   /// about.
   void _adoptIndex(int i) => _currentIndex = i;
 
-  /// Jump to [index] without animation. No-op if not attached; issued
-  /// before the pager's first layout, it applies right after it.
-  void jumpTo(int index) => _state?._goTo(index, animate: false);
+  /// Jump to [index] without animation. No-op if not attached — a
+  /// gallery leaving the tree detaches it; issued before the pager's
+  /// first layout, it applies right after it.
+  void jumpTo(int index) {
+    if (_state case final s?) unawaited(s._goTo(index, animate: false));
+  }
 
-  /// Animate to [index]. No-op if not attached; issued before the
-  /// pager's first layout, it applies right after it.
-  void animateTo(int index) => _state?._goTo(index, animate: true);
+  /// Animate to [index]. No-op if not attached — a gallery leaving the
+  /// tree detaches it; issued before the pager's first layout, it
+  /// applies right after it.
+  void animateTo(int index) {
+    if (_state case final s?) unawaited(s._goTo(index, animate: true));
+  }
 
   /// Reset the current page's zoom if it is zoomed in.
   ///

@@ -1,5 +1,10 @@
+/// @docImport 'package:viewfinder/src/thumbnail_bar.dart';
+/// @docImport 'package:viewfinder/src/thumbnail_strip.dart';
+library;
+
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/position_axis.dart';
 import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 
 /// Where the thumbnail strip sits relative to the main viewer.
@@ -50,6 +55,7 @@ class ViewfinderThumbnails {
     this.errorBuilder,
     this.itemBuilder,
     this.semanticLabelBuilder,
+    this.selectOnScroll = false,
   });
 
   /// Convenience constructor for callers that always provide a custom
@@ -64,13 +70,18 @@ class ViewfinderThumbnails {
     this.backgroundColor = colors.black54,
     required ViewfinderThumbnailItemBuilder this.itemBuilder,
     this.semanticLabelBuilder,
+    this.selectOnScroll = false,
   }) : selectedBorder = const Border.fromBorderSide(
          BorderSide(color: colors.white, width: 2),
        ),
        unselectedOpacity = 0.55,
        errorBuilder = null;
 
-  /// Where the strip is anchored relative to the main viewer.
+  /// Where the strip sits relative to the main viewer: the edge the
+  /// `Viewfinder.thumbnails` shorthand anchors it to, and the edge a
+  /// [ViewfinderThumbnailStrip] outside the bar slot lays out for. A
+  /// strip inside a [ViewfinderBar] follows the bar's
+  /// [ViewfinderBar.position] instead.
   final ViewfinderThumbnailPosition position;
 
   /// Tile edge length in logical pixels (square tiles).
@@ -80,7 +91,8 @@ class ViewfinderThumbnails {
   final double spacing;
 
   /// Internal content padding for the thumbnail strip. Combined with
-  /// [safeArea] to produce the final inset.
+  /// [safeArea] to produce the final inset. With [selectOnScroll], only
+  /// its cross-axis sides apply.
   final EdgeInsets padding;
 
   /// When `true` (default), the outer edge of the strip respects the
@@ -119,14 +131,34 @@ class ViewfinderThumbnails {
   /// Tiles are exposed as buttons with the selected state either way.
   final ViewfinderThumbnailSemanticLabelBuilder? semanticLabelBuilder;
 
-  /// True when the strip lays out horizontally (top or bottom).
-  bool get isHorizontal => switch (position) {
-    .top || .bottom => true,
-    .left || .right => false,
-  };
+  /// Turns the strip into a scrubber. When `true`, the strip snaps so a
+  /// tile always sits at its centre, and the centred tile becomes the
+  /// current page while the user drags, flings, or wheel-scrolls the
+  /// strip — the first and last tiles can be centred too. Tapping a
+  /// tile still selects it. Default `false`: the strip scrolls freely
+  /// and only a tap changes the page.
+  ///
+  /// While scrubbing, the pager jumps (no animation) and
+  /// `Viewfinder.onPageChanged` fires as the centred tile changes from
+  /// frame to frame; a page skipped within one frame is not reported.
+  /// Adjacent-page precaching and the screen-reader page announcement
+  /// wait until the scrub ends. (With `Viewfinder.allowImplicitScrolling`
+  /// on, the default, the pager still builds — and so decodes — the
+  /// pages next to each one shown.)
+  ///
+  /// The main-axis sides of [padding] give way to the padding that lets
+  /// the first and last tiles reach the centre; its cross-axis sides
+  /// still apply.
+  final bool selectOnScroll;
+
+  /// True when [position] is top or bottom. Follows [position], so it
+  /// describes the `Viewfinder.thumbnails` shorthand placement only.
+  bool get isHorizontal => position.runsHorizontally;
 
   /// Strip thickness on its cross axis — tile [size] plus the padding
-  /// stacked across the strip. Excludes any safe-area inset.
+  /// stacked across the strip, for the [position] the
+  /// `Viewfinder.thumbnails` shorthand uses. Excludes any safe-area
+  /// inset.
   double get crossExtent =>
       size + (isHorizontal ? padding.vertical : padding.horizontal);
 
@@ -145,6 +177,7 @@ class ViewfinderThumbnails {
     errorBuilder,
     itemBuilder,
     semanticLabelBuilder,
+    selectOnScroll,
   );
 
   @override

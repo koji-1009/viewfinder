@@ -171,6 +171,55 @@ Knobs on `Viewfinder` that control how pages flow.
 
 For the complementary "swipe past the last page to leave" gesture, see `dismissOnOverscroll` in [Gallery & paging](#gallery--paging).
 
+## Thumbnail strip
+
+`thumbnails: ViewfinderThumbnails(...)` overlays a strip on one edge of the full-bleed viewer, keeps the selected tile centred, and turns the page on a tap. `ViewfinderThumbnails.custom(itemBuilder: ...)` draws the tiles yourself.
+
+`selectOnScroll: true` turns the strip into a scrubber: it snaps so a tile always sits at its centre, and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls the strip. The pager jumps without animating and `onPageChanged` fires as the centred tile changes from frame to frame (a page skipped within one frame is not reported). Adjacent-page precaching and the screen-reader announcement wait until the scrub ends; with `allowImplicitScrolling` on (the default) the pager still builds, and so decodes, the pages next to each one shown. The strip's main-axis `padding` gives way to the padding that lets the first and last tiles reach the centre.
+
+```dart
+Viewfinder.images(
+  photos,
+  thumbnails: const ViewfinderThumbnails(selectOnScroll: true),
+)
+```
+
+`thumbnailBar: ViewfinderBar(child: ...)` puts a widget of your own in the strip's slot. The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome. `ViewfinderThumbnailStrip` is the built-in strip as a widget, to combine with other widgets in the slot (or to place in `chromeOverlays`):
+
+```dart
+Viewfinder(
+  itemCount: photos.length,
+  itemBuilder: (context, i) => ViewfinderItem(image: photos[i]),
+  thumbnailBar: const ViewfinderBar(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [PageCounter(), ViewfinderThumbnailStrip()],
+    ),
+  ),
+)
+```
+
+### Gallery state from context
+
+Anything the gallery builds — a page, `chromeOverlays`, the bar — reads the gallery's state with `Viewfinder.of(context)` and rebuilds when it changes: the page count, the current page, `loop`, `reverse`, the pager axis, the bar's edge, the gallery's `ViewfinderController` (the app's, or the gallery's own) and its `chromeController`. A bar or overlay of your own turns the page through that controller, as the app would — the turn precaches the pages around the new one and announces it to screen readers — and calls `chromeController?.bumpAutoHide()` while the user handles it so the chrome stays up:
+
+```dart
+class PageCounter extends StatelessWidget {
+  const PageCounter({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final gallery = Viewfinder.of(context);
+    return GestureDetector(
+      onTap: () => gallery.controller.animateTo(0),
+      child: Text('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
+    );
+  }
+}
+```
+
+For the pages, `itemBuilder` gets the gallery's own `context`, outside it: read the state in the widgets the item shows. Scrubbing with jumps of your own announces every page the bar crosses; turn `announcePageChanges` off while it lasts if that is too chatty.
+
 ## Page indicator
 
 Sealed `ViewfinderPageIndicator`, three variants:

@@ -1299,19 +1299,17 @@ void main() {
   testWidgets('swapping the zoomed current page\'s provider does not throw', (
     tester,
   ) async {
-    var image = memoryImage('swap-a');
-    late StateSetter rebuild;
+    final image = ValueNotifier<ImageProvider>(memoryImage('swap-a'));
+    addTearDown(image.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return Viewfinder(
-                itemCount: 1,
-                itemBuilder: (_, _) => ViewfinderItem(image: image),
-              );
-            },
+          body: ValueListenableBuilder<ImageProvider>(
+            valueListenable: image,
+            builder: (context, provider, _) => Viewfinder(
+              itemCount: 1,
+              itemBuilder: (_, _) => ViewfinderItem(image: provider),
+            ),
           ),
         ),
       ),
@@ -1326,7 +1324,7 @@ void main() {
     await tester.tapAt(center);
     await tester.pumpAndSettle();
 
-    rebuild(() => image = memoryImage('swap-b'));
+    image.value = memoryImage('swap-b');
     await tester.pump();
     expect(tester.takeException(), isNull);
     await settleImages(tester);
@@ -1337,22 +1335,20 @@ void main() {
   ) async {
     final controller = ViewfinderController();
     final changes = <int>[];
-    var loop = false;
-    late StateSetter rebuild;
+    final loop = ValueNotifier<bool>(false);
+    addTearDown(loop.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return Viewfinder(
-                itemCount: 10,
-                loop: loop,
-                controller: controller,
-                onPageChanged: changes.add,
-                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-              );
-            },
+          body: ValueListenableBuilder<bool>(
+            valueListenable: loop,
+            builder: (context, looping, _) => Viewfinder(
+              itemCount: 10,
+              loop: looping,
+              controller: controller,
+              onPageChanged: changes.add,
+              itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+            ),
           ),
         ),
       ),
@@ -1363,7 +1359,7 @@ void main() {
     expect(controller.currentIndex, 2);
     changes.clear();
 
-    rebuild(() => loop = true);
+    loop.value = true;
     await tester.pumpAndSettle();
     expect(controller.currentIndex, 2);
     expect(changes, isEmpty);
@@ -1378,20 +1374,18 @@ void main() {
     tester,
   ) async {
     final controller = ViewfinderImageController();
-    var maxScale = 8.0;
-    late StateSetter rebuild;
+    final maxScale = ValueNotifier<double>(8);
+    addTearDown(maxScale.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return ViewfinderImage(
-                image: memoryImage(),
-                controller: controller,
-                maxScale: maxScale,
-              );
-            },
+          body: ValueListenableBuilder<double>(
+            valueListenable: maxScale,
+            builder: (context, max, _) => ViewfinderImage(
+              image: memoryImage(),
+              controller: controller,
+              maxScale: max,
+            ),
           ),
         ),
       ),
@@ -1401,7 +1395,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.scale, closeTo(4.0, 0.01));
 
-    rebuild(() => maxScale = 2.0);
+    maxScale.value = 2;
     await tester.pumpAndSettle();
     expect(controller.scale, closeTo(2.0, 0.01));
   });
@@ -1409,19 +1403,17 @@ void main() {
   testWidgets(
     'gapless provider swap keeps the main image visible over the thumb',
     (tester) async {
-      var image = memoryImage('gapless-a');
-      late StateSetter rebuild;
+      final image = ValueNotifier<ImageProvider>(memoryImage('gapless-a'));
+      addTearDown(image.dispose);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
-            body: StatefulBuilder(
-              builder: (context, setState) {
-                rebuild = setState;
-                return ViewfinderImage(
-                  image: image,
-                  thumbImage: memoryImage('gapless-thumb'),
-                );
-              },
+            body: ValueListenableBuilder<ImageProvider>(
+              valueListenable: image,
+              builder: (context, provider, _) => ViewfinderImage(
+                image: provider,
+                thumbImage: memoryImage('gapless-thumb'),
+              ),
             ),
           ),
         ),
@@ -1432,7 +1424,7 @@ void main() {
         1.0,
       );
 
-      rebuild(() => image = memoryImage('gapless-b'));
+      image.value = memoryImage('gapless-b');
       await tester.pump();
       // gaplessPlayback keeps painting the previous frame; the fade
       // must not drop to 0 and flash the thumb.
@@ -1856,25 +1848,23 @@ void main() {
     tester,
   ) async {
     final events = <ViewfinderScaleState>[];
-    var behavior = ViewfinderMouseWheelBehavior.zoom;
-    late StateSetter rebuild;
+    final behavior = ValueNotifier(ViewfinderMouseWheelBehavior.zoom);
+    addTearDown(behavior.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return SizedBox(
-                width: 400,
-                height: 400,
-                child: Viewfinder(
-                  itemCount: 2,
-                  mouseWheelBehavior: behavior,
-                  onScaleStateChanged: (_, s) => events.add(s),
-                  itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-                ),
-              );
-            },
+          body: ValueListenableBuilder<ViewfinderMouseWheelBehavior>(
+            valueListenable: behavior,
+            builder: (context, wheel, _) => SizedBox(
+              width: 400,
+              height: 400,
+              child: Viewfinder(
+                itemCount: 2,
+                mouseWheelBehavior: wheel,
+                onScaleStateChanged: (_, s) => events.add(s),
+                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+              ),
+            ),
           ),
         ),
       ),
@@ -1890,7 +1880,7 @@ void main() {
 
     // The page element must survive the flip; recreating it would
     // reset the transform (and emit an `initial` transition).
-    rebuild(() => behavior = ViewfinderMouseWheelBehavior.paging);
+    behavior.value = ViewfinderMouseWheelBehavior.paging;
     await tester.pumpAndSettle();
     expect(events, [ViewfinderScaleState.zoomed]);
   });
@@ -1898,24 +1888,22 @@ void main() {
   testWidgets('rotation requested before the first layout pivots on the '
       'center once laid out', (tester) async {
     final controller = ViewfinderImageController();
-    var collapsed = true;
-    late StateSetter rebuild;
+    final collapsed = ValueNotifier<bool>(true);
+    addTearDown(collapsed.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return SizedBox(
-                width: collapsed ? 0 : 400,
-                height: collapsed ? 0 : 400,
-                child: ViewfinderImage(
-                  image: memoryImage(),
-                  controller: controller,
-                  rotateEnabled: true,
-                ),
-              );
-            },
+          body: ValueListenableBuilder<bool>(
+            valueListenable: collapsed,
+            builder: (context, isCollapsed, _) => SizedBox(
+              width: isCollapsed ? 0 : 400,
+              height: isCollapsed ? 0 : 400,
+              child: ViewfinderImage(
+                image: memoryImage(),
+                controller: controller,
+                rotateEnabled: true,
+              ),
+            ),
           ),
         ),
       ),
@@ -1926,7 +1914,7 @@ void main() {
     controller.jumpToRotation(math.pi / 2);
     await tester.pump();
 
-    rebuild(() => collapsed = false);
+    collapsed.value = false;
     await settleImages(tester);
     expect(controller.rotation, closeTo(math.pi / 2, 1e-6));
     final m = controller.currentTransform.storage;
@@ -2193,19 +2181,17 @@ void main() {
   testWidgets('dismiss drag springs back when disabled mid-drag', (
     tester,
   ) async {
-    var enabled = true;
-    late StateSetter rebuild;
+    final enabled = ValueNotifier<bool>(true);
+    addTearDown(enabled.dispose);
     await tester.pumpWidget(
       TestApp(
-        home: StatefulBuilder(
-          builder: (context, setState) {
-            rebuild = setState;
-            return ViewfinderDismissible(
-              config: ViewfinderDismiss(onDismiss: () {}),
-              enabled: enabled,
-              child: const ColoredBox(color: Color(0xFF000000)),
-            );
-          },
+        home: ValueListenableBuilder<bool>(
+          valueListenable: enabled,
+          builder: (context, isEnabled, _) => ViewfinderDismissible(
+            config: ViewfinderDismiss(onDismiss: () {}),
+            enabled: isEnabled,
+            child: const ColoredBox(color: Color(0xFF000000)),
+          ),
         ),
       ),
     );
@@ -2217,7 +2203,7 @@ void main() {
     }
     // Disabling tears down the recognizer without firing onEnd; the
     // widget must spring back on its own.
-    rebuild(() => enabled = false);
+    enabled.value = false;
     await tester.pump();
     await p.up();
     await tester.pumpAndSettle();
@@ -2500,20 +2486,18 @@ void main() {
       ),
     );
 
-    var immersive = false;
-    late StateSetter rebuild;
+    final immersive = ValueNotifier<bool>(false);
+    addTearDown(immersive.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return Viewfinder(
-                itemCount: 1,
-                immersiveSystemUi: immersive,
-                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-              );
-            },
+          body: ValueListenableBuilder<bool>(
+            valueListenable: immersive,
+            builder: (context, isImmersive, _) => Viewfinder(
+              itemCount: 1,
+              immersiveSystemUi: isImmersive,
+              itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+            ),
           ),
         ),
       ),
@@ -2521,7 +2505,7 @@ void main() {
     await settleImages(tester);
     modes.clear();
 
-    rebuild(() => immersive = true);
+    immersive.value = true;
     await tester.pumpAndSettle();
     // Re-attaching drives exactly one fresh system-UI call; with no chrome
     // visible the gallery goes immersive — and takes no detour through
@@ -2725,24 +2709,22 @@ void main() {
     tester,
   ) async {
     final controller = ViewfinderImageController();
-    var collapsed = true;
-    late StateSetter rebuild;
+    final collapsed = ValueNotifier<bool>(true);
+    addTearDown(collapsed.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return SizedBox(
-                width: collapsed ? 0 : 400,
-                height: collapsed ? 0 : 400,
-                child: ViewfinderImage(
-                  image: memoryImage(),
-                  controller: controller,
-                  maxScale: 5,
-                ),
-              );
-            },
+          body: ValueListenableBuilder<bool>(
+            valueListenable: collapsed,
+            builder: (context, isCollapsed, _) => SizedBox(
+              width: isCollapsed ? 0 : 400,
+              height: isCollapsed ? 0 : 400,
+              child: ViewfinderImage(
+                image: memoryImage(),
+                controller: controller,
+                maxScale: 5,
+              ),
+            ),
           ),
         ),
       ),
@@ -2753,7 +2735,7 @@ void main() {
     controller.jumpToScale(2.0);
     await tester.pump();
 
-    rebuild(() => collapsed = false);
+    collapsed.value = false;
     await settleImages(tester);
     expect(controller.scale, closeTo(2.0, 0.01));
   });
