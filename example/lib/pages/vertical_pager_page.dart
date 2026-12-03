@@ -11,10 +11,10 @@ final RouteBase verticalPagerRoute = GoRoute(
 
 /// Scenario 3 — a vertically scrolling gallery.
 ///
-/// `pagerAxis: Axis.vertical` flips the swipe and edge-handoff axis. The
-/// README notes that a vertical pager and drag-to-dismiss both consume
-/// vertical drags and assert together, so this scenario opts out of
-/// dismiss and pops via the chrome back button / Esc instead.
+/// `pagerAxis: Axis.vertical` flips the swipe and edge-handoff axis. As
+/// doc/gallery.md notes, a vertical pager and drag-to-dismiss both
+/// consume vertical drags and assert together, so this scenario opts out
+/// of dismiss and pops via the chrome back button / Esc instead.
 class VerticalPagerPage extends StatelessWidget {
   const VerticalPagerPage({super.key});
 
