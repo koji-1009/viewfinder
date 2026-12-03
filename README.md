@@ -199,9 +199,23 @@ Viewfinder(
 )
 ```
 
+The default tile is `ViewfinderThumbnailTile` (unselected opacity, selection border, clip) around `ViewfinderThumbnailImage` (decoded for the tile's size, cover fit). Build a `.custom` tile from them to keep the default look around other content:
+
+```dart
+ViewfinderThumbnails.custom(
+  itemBuilder: (context, i, selected) => ViewfinderThumbnailTile(
+    selected: selected,
+    child: ImageFiltered(
+      imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+      child: ViewfinderThumbnailImage(image: photos[i]),
+    ),
+  ),
+)
+```
+
 ### Gallery state from context
 
-Anything the gallery builds — a page, `chromeOverlays`, the bar — reads the gallery's state with `Viewfinder.of(context)` and rebuilds when it changes: the page count, the current page, `loop`, `reverse`, the pager axis, the bar's edge, the gallery's `ViewfinderController` (the app's, or the gallery's own) and its `chromeController`. A bar or overlay of your own turns the page through that controller, as the app would — the turn precaches the pages around the new one and announces it to screen readers — and calls `chromeController?.bumpAutoHide()` while the user handles it so the chrome stays up:
+Anything the gallery builds — a page, a `pageFrameBuilder`, `chromeOverlays`, the bar — reads the gallery's state with `Viewfinder.of(context)` and rebuilds when it changes: the page count, the current page, `loop`, `reverse`, the pager axis, the bar's edge, the gallery's `ViewfinderController` (the app's, or the gallery's own) and its `chromeController`. A bar or overlay of your own turns the page through that controller, as the app would — the turn precaches the pages around the new one and announces it to screen readers — and calls `chromeController?.bumpAutoHide()` while the user handles it so the chrome stays up:
 
 ```dart
 class PageCounter extends StatelessWidget {
@@ -219,6 +233,35 @@ class PageCounter extends StatelessWidget {
 ```
 
 For the pages, `itemBuilder` gets the gallery's own `context`, outside it: read the state in the widgets the item shows. Scrubbing with jumps of your own announces every page the bar crosses; turn `announcePageChanges` off while it lasts if that is too chatty.
+
+## Page frames
+
+`pageFrameBuilder` on a `ViewfinderItem` wraps that page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. `child` is the viewer; place it exactly once (leaving it out disposes the viewer and its zoom). Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image, and the frame's own state is rebuilt when the slot starts showing other content.
+
+```dart
+ViewfinderItem(
+  image: photo.image,
+  hero: null, // the Hero flies the photo without the frame
+  pageFrameBuilder: photo.sensitive
+      ? (context, child) => Stack(
+          fit: StackFit.expand,
+          children: [
+            // AbsorbPointer: no zooming into, or long-pressing, the
+            // hidden photo. Swiping and drag-to-dismiss still work.
+            AbsorbPointer(
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                child: ExcludeSemantics(child: child),
+              ),
+            ),
+            Center(child: RevealButton(photo)),
+          ],
+        )
+      : null,
+)
+```
+
+Anything hit-testable the frame paints over `child` blocks the page's own gestures (pinch, double-tap zoom, long-press) inside its rect; wrap it in `IgnorePointer` to let them through. The zoomed photo is not clipped to `child`: wrap `child` in `ClipRect` when the frame lays out widgets beside it, such as a caption above the photo. Swiping, the chrome tap and drag-to-dismiss keep working over it — as long as the photo fits the page: a photo that overflows (zoomed in, or an `initialScale` such as `cover`) keeps the page swipe-locked, and a blocking frame stops the pan that would unlock it. A frame that starts blocking a page the user zoomed resets it itself — `Viewfinder.pageOf(context).imageController.reset()` — so the reveal state stays in the frame; for a photo that overflows at its `initialScale`, give the item a fitting one (`ViewfinderInitialScale.contain()`) while the frame hides it. `Viewfinder.pageOf(context)` also gives the frame its page index and whether it is the current page; `Viewfinder.of(context)` gives the gallery's state. Animate only the overlay (`Stack([child, AnimatedSwitcher(child: barrier)])`), never a subtree that contains `child`. `Viewfinder.images` and `Viewfinder.single` forward `pageFrameBuilder` too.
 
 ## Page indicator
 
@@ -374,7 +417,7 @@ ViewfinderItem(
 
 By default the library does **not** wrap your `ImageProvider` with `ResizeImage`. The provider you pass is the provider that decodes — at the source's native resolution. For a zoom-capable photo viewer that's usually what you want, because zoom past 1× immediately runs out of pixels otherwise.
 
-When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at viewport size × N physical pixels instead:
+When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at viewport size × N (× the device pixel ratio) instead:
 
 ```dart
 Viewfinder(
@@ -389,13 +432,15 @@ Upscaling is never forced (`ResizeImagePolicy.fit`), so small sources keep decod
 ViewfinderItem(
   image: ResizeImage(
     NetworkImage(url),
-    width: targetPx,
-    height: targetPx,
+    width: targetWidth,
+    height: targetHeight,
+    policy: ResizeImagePolicy.fit,
+    useLogicalSize: true,
   ),
 )
 ```
 
-For thumbnail-style usage at small sizes, multiply your logical pixel size by `MediaQuery.devicePixelRatioOf(context)` — `ResizeImage.width` / `.height` are interpreted as physical pixels in current Flutter.
+With `useLogicalSize: true`, `width` / `height` are logical pixels and the image's device pixel ratio turns them into the decode size, as `decodeSizeMultiplier` does; without it they are physical pixels.
 
 Other levers for very large galleries: `precacheAdjacent: 0` disables warm-up decodes entirely, and `allowImplicitScrolling: false` stops `PageView` from keeping neighbor pages built. The defaults (`1` / `true`) hold up to three decoded full-size neighbors alive around the current page — multiply that by your source resolution to estimate peak decode memory.
 

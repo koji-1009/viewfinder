@@ -1,10 +1,12 @@
 /// @docImport 'package:viewfinder/src/thumbnail_bar.dart';
 /// @docImport 'package:viewfinder/src/thumbnail_strip.dart';
+/// @docImport 'package:viewfinder/src/thumbnail_tile.dart';
 library;
 
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/position_axis.dart';
+import 'package:viewfinder/src/internal/thumbnail_defaults.dart';
 import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 
 /// Where the thumbnail strip sits relative to the main viewer.
@@ -47,10 +49,8 @@ class ViewfinderThumbnails {
     this.spacing = 4,
     this.padding = const .all(8),
     this.safeArea = true,
-    this.selectedBorder = const Border.fromBorderSide(
-      BorderSide(color: colors.white, width: 2),
-    ),
-    this.unselectedOpacity = 0.55,
+    this.selectedBorder = defaultSelectedBorder,
+    this.unselectedOpacity = defaultUnselectedOpacity,
     this.backgroundColor = colors.black54,
     this.errorBuilder,
     this.itemBuilder,
@@ -71,10 +71,8 @@ class ViewfinderThumbnails {
     required ViewfinderThumbnailItemBuilder this.itemBuilder,
     this.semanticLabelBuilder,
     this.selectOnScroll = false,
-  }) : selectedBorder = const Border.fromBorderSide(
-         BorderSide(color: colors.white, width: 2),
-       ),
-       unselectedOpacity = 0.55,
+  }) : selectedBorder = defaultSelectedBorder,
+       unselectedOpacity = defaultUnselectedOpacity,
        errorBuilder = null;
 
   /// Where the strip sits relative to the main viewer: the edge the
@@ -123,7 +121,10 @@ class ViewfinderThumbnails {
 
   /// Optional fully custom tile builder. When provided, [selectedBorder]
   /// and [unselectedOpacity] are skipped — the builder receives the
-  /// `selected` flag and renders the tile exactly as returned.
+  /// `selected` flag and renders the tile exactly as returned. To keep
+  /// the default look around other content (a blurred photo, a badge),
+  /// build the tile from [ViewfinderThumbnailTile] and
+  /// [ViewfinderThumbnailImage], the parts the default tile is made of.
   final ViewfinderThumbnailItemBuilder? itemBuilder;
 
   /// Builds the screen-reader label for each tile. Defaults to

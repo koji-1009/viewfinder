@@ -123,7 +123,9 @@ class Viewfinder extends StatefulWidget {
   /// Equivalent to passing `itemCount: images.length` and an
   /// `itemBuilder` that wraps each provider in a [ViewfinderItem]. The
   /// per-item callbacks ([loadingBuilder], [errorBuilder], [hero],
-  /// [semanticLabel], [thumbImage]) and the image-display knobs
+  /// [semanticLabel], [thumbImage], [onLongPress], [onLongPressStart],
+  /// [onSecondaryTapUp], [pageFrameBuilder] — see
+  /// [ViewfinderItem.pageFrameBuilder]) and the image-display knobs
   /// ([gaplessPlayback], [thumbCrossFadeDuration], [thumbCrossFadeCurve])
   /// apply to every page; for per-page overrides on `initialScale` /
   /// `minScale` / `maxScale` etc., use the main constructor with a
@@ -177,6 +179,8 @@ class Viewfinder extends StatefulWidget {
     void Function(int index)? onLongPress,
     void Function(int index, LongPressStartDetails details)? onLongPressStart,
     void Function(int index, TapUpDetails details)? onSecondaryTapUp,
+    Widget Function(BuildContext context, int index, Widget child)?
+    pageFrameBuilder,
     Duration thumbCrossFadeDuration = const .new(milliseconds: 200),
     Curve thumbCrossFadeCurve = Curves.easeOut,
     bool gaplessPlayback = true,
@@ -199,6 +203,9 @@ class Viewfinder extends StatefulWidget {
         onSecondaryTapUp: onSecondaryTapUp == null
             ? null
             : (details) => onSecondaryTapUp(i, details),
+        pageFrameBuilder: pageFrameBuilder == null
+            ? null
+            : (context, child) => pageFrameBuilder(context, i, child),
         thumbCrossFadeDuration: thumbCrossFadeDuration,
         thumbCrossFadeCurve: thumbCrossFadeCurve,
         gaplessPlayback: gaplessPlayback,
@@ -260,6 +267,7 @@ class Viewfinder extends StatefulWidget {
     GestureLongPressCallback? onLongPress,
     GestureLongPressStartCallback? onLongPressStart,
     GestureTapUpCallback? onSecondaryTapUp,
+    ViewfinderPageFrameBuilder? pageFrameBuilder,
     ImageLoadingBuilder? loadingBuilder,
     ImageErrorWidgetBuilder? errorBuilder,
     ViewfinderController? controller,
@@ -298,6 +306,7 @@ class Viewfinder extends StatefulWidget {
         onLongPress: onLongPress,
         onLongPressStart: onLongPressStart,
         onSecondaryTapUp: onSecondaryTapUp,
+        pageFrameBuilder: pageFrameBuilder,
         loadingBuilder: loadingBuilder,
         errorBuilder: errorBuilder,
         thumbCrossFadeDuration: thumbCrossFadeDuration,
@@ -559,7 +568,7 @@ class Viewfinder extends StatefulWidget {
   State<Viewfinder> createState() => _ViewfinderState();
 
   /// The state of the [Viewfinder] around [context]: for the widgets the
-  /// gallery builds — its pages, [chromeOverlays], the
+  /// gallery builds — its pages and their frames, [chromeOverlays], the
   /// bar in [thumbnailBar], the page indicator. A widget that calls it
   /// rebuilds when the state changes, the current page included.
   ///
@@ -577,8 +586,8 @@ class Viewfinder extends StatefulWidget {
         ),
         ErrorHint(
           'Call it from a widget the gallery builds: a page, a '
-          'chromeOverlay, or the thumbnailBar. For the pages, itemBuilder '
-          "gets the gallery's own context, outside it.",
+          'pageFrameBuilder, a chromeOverlay, or the thumbnailBar. For the '
+          "pages, itemBuilder gets the gallery's own context, outside it.",
         ),
         context.describeElement('The context used was'),
       ]);
@@ -590,6 +599,97 @@ class Viewfinder extends StatefulWidget {
   /// one. See [of].
   static ViewfinderGalleryData? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_GalleryScope>()?.data;
+
+  /// The state of the gallery page around [context]: for the widgets a
+  /// page builds — its [ViewfinderItem.pageFrameBuilder] and, for a
+  /// [ViewfinderItem.child], its content. A widget that calls it rebuilds
+  /// when the state changes.
+  ///
+  /// A frame that hides the photo resets the page's zoom with it, so its
+  /// own state decides:
+  ///
+  /// ```dart
+  /// Viewfinder.pageOf(context).imageController.reset();
+  /// ```
+  ///
+  /// Throws when [context] is not inside a page; see [maybePageOf].
+  static ViewfinderPageData pageOf(BuildContext context) {
+    final data = maybePageOf(context);
+    if (data == null) {
+      throw FlutterError.fromParts([
+        ErrorSummary(
+          'Viewfinder.pageOf() called with a context that is not inside a '
+          'Viewfinder page.',
+        ),
+        ErrorHint(
+          'Call it from a pageFrameBuilder or from the content of a '
+          'ViewfinderItem.child. The context itemBuilder receives is the '
+          "gallery's own, outside every page.",
+        ),
+        context.describeElement('The context used was'),
+      ]);
+    }
+    return data;
+  }
+
+  /// The state of the gallery page around [context], or `null` outside
+  /// one. See [pageOf].
+  static ViewfinderPageData? maybePageOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PageScope>()?.data;
+}
+
+/// The state of one page of a [Viewfinder], for the widgets it builds.
+/// Read it with [Viewfinder.pageOf].
+@immutable
+final class ViewfinderPageData {
+  const ViewfinderPageData._({
+    required this.index,
+    required this.isCurrent,
+    required this.imageController,
+  });
+
+  /// The page's logical index (`0..itemCount-1`, under
+  /// [Viewfinder.loop] too).
+  final int index;
+
+  /// Whether this is the current page. It turns over at the middle of a
+  /// swipe, when [Viewfinder.onPageChanged] fires, not when the pager
+  /// comes to rest.
+  final bool isCurrent;
+
+  /// The page's transform: its scale state, `reset`, `jumpToInitial`,
+  /// `animateToScale`, and the rest of [ViewfinderImageController].
+  ///
+  /// The gallery replaces a page's controller when [Viewfinder.loop] or
+  /// [Viewfinder.itemCount] changes, and under [Viewfinder.loop] as far
+  /// pages leave the window it keeps. Read it from [Viewfinder.pageOf]
+  /// when you use it rather than keeping one; a widget that listens to
+  /// it re-subscribes in `didChangeDependencies`.
+  final ViewfinderImageController imageController;
+
+  Object get _props => (index, isCurrent, imageController);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ViewfinderPageData && other._props == _props;
+
+  @override
+  int get hashCode => _props.hashCode;
+}
+
+/// Provides [ViewfinderPageData] around one page — to a Hero shuttle
+/// too, which builds the page's content outside it.
+class _PageScope extends CapturedScope {
+  const _PageScope({required this.data, required super.child});
+
+  final ViewfinderPageData data;
+
+  @override
+  bool updateShouldNotify(_PageScope oldWidget) => oldWidget.data != data;
+
+  @override
+  Widget rewrap(Widget child) => _PageScope(data: data, child: child);
 }
 
 /// The state of a [Viewfinder], for the widgets it builds. Read it with
@@ -1067,14 +1167,15 @@ class _ViewfinderState extends State<Viewfinder> {
     if (m == null) return provider;
     final size = MediaQuery.sizeOf(context);
     if (size.isEmpty) return provider;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    // A dimension rounding to 0 would hit the engine's target-size
-    // assert; clamp to 1 px.
+    // Logical pixels: the image configuration's device pixel ratio
+    // turns them into the decode size. A dimension rounding to 0 would
+    // hit the engine's target-size assert; clamp to 1.
     return ResizeImage(
       provider,
-      width: math.max(1, (size.width * dpr * m).round()),
-      height: math.max(1, (size.height * dpr * m).round()),
+      width: math.max(1, (size.width * m).round()),
+      height: math.max(1, (size.height * m).round()),
       policy: .fit,
+      useLogicalSize: true,
     );
   }
 
@@ -1587,6 +1688,14 @@ class _ViewfinderState extends State<Viewfinder> {
           wrapProvider: widget.decodeSizeMultiplier == null
               ? null
               : _decodeWrapped,
+        );
+        page = _PageScope(
+          data: ViewfinderPageData._(
+            index: logical,
+            isCurrent: rawIndex == _currentRawIndex,
+            imageController: imageController,
+          ),
+          child: page,
         );
         if (widget.keepAlivePages) {
           page = KeepAlivePage(child: page);
