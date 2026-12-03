@@ -5,15 +5,23 @@ import 'package:viewfinder/src/thumbnails.dart';
 /// What a gallery offers only its own widgets — the built-in thumbnail
 /// strip. Not exported: the public API is `Viewfinder.of` and the
 /// controllers.
+@immutable
 final class GalleryInternals {
   const GalleryInternals({
-    required this.itemAt,
+    required this.itemBuilder,
+    required this.itemContext,
     required this.scrubTo,
     required this.endScrub,
   });
 
+  /// The gallery's `Viewfinder.itemBuilder`.
+  final ViewfinderItem Function(BuildContext context, int index) itemBuilder;
+
+  /// The context the gallery calls [itemBuilder] with: its own.
+  final BuildContext itemContext;
+
   /// The item the gallery shows at a logical index.
-  final ViewfinderItem Function(int index) itemAt;
+  ViewfinderItem itemAt(int index) => itemBuilder(itemContext, index);
 
   /// Shows a page at once while the user scrubs the strip; adjacent
   /// precaching and the page announcement wait for [endScrub]. Returns
@@ -23,6 +31,16 @@ final class GalleryInternals {
 
   /// Ends the scrub: precaches around its page and announces it.
   final VoidCallback endScrub;
+
+  Object get _props => (itemBuilder, itemContext, scrubTo, endScrub);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GalleryInternals && other._props == _props;
+
+  @override
+  int get hashCode => _props.hashCode;
 }
 
 /// Provides [GalleryInternals] below a gallery.
@@ -30,15 +48,10 @@ class GalleryInternalsScope extends InheritedWidget {
   const GalleryInternalsScope({
     super.key,
     required this.internals,
-    required this.gallery,
     required super.child,
   });
 
   final GalleryInternals internals;
-
-  /// The gallery's widget. A new one may build different items for the
-  /// same indices, so dependents rebuild with it.
-  final Widget gallery;
 
   static GalleryInternals? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<GalleryInternalsScope>()
@@ -46,8 +59,7 @@ class GalleryInternalsScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(GalleryInternalsScope oldWidget) =>
-      !identical(oldWidget.internals, internals) ||
-      !identical(oldWidget.gallery, gallery);
+      oldWidget.internals != internals;
 }
 
 /// Marks the bar slot, so a strip can tell whether it sits in it.

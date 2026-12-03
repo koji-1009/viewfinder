@@ -752,7 +752,6 @@ class _ViewfinderState extends State<Viewfinder> {
   double _wheelLockedSign = 0;
   double _wheelLastAbsDelta = 0;
   int _wheelSettleGen = 0;
-  PointerScrollEvent? _lastWheelEvent;
   Timer? _wheelCooldown;
   // The chrome controller the system-UI sync is currently listening to.
   ViewfinderChromeController? _systemUiChrome;
@@ -763,10 +762,6 @@ class _ViewfinderState extends State<Viewfinder> {
   // A navigation that is not a scrub ended the bar's scrub; scrubTo
   // refuses until the bar ends the gesture it was following.
   bool _scrubRevoked = false;
-  // The page the scrubs awaiting their end-of-scrub callback started
-  // on, and the generation that lets only the latest callback run.
-  int? _scrubSettleFrom;
-  int _scrubSettleGen = 0;
   // False from deactivate until activate: navigation from a descendant
   // (a bar, a page frame, a widget's dispose) must not reach ancestors
   // (precacheImage, View.of) while the gallery is leaving the tree.
@@ -1184,13 +1179,6 @@ class _ViewfinderState extends State<Viewfinder> {
   /// the tree.
   bool get _canNavigate => mounted && _active;
 
-  /// For the built-in strip only; stable for the State's lifetime.
-  late final GalleryInternals _internals = GalleryInternals(
-    itemAt: _itemAt,
-    scrubTo: _scrubTo,
-    endScrub: _endScrub,
-  );
-
   /// See [GalleryInternals.scrubTo].
   bool _scrubTo(int index) {
     if (!_canNavigate || _scrubRevoked) return false;
@@ -1228,21 +1216,8 @@ class _ViewfinderState extends State<Viewfinder> {
     if (!_scrubbing) return;
     _scrubbing = false;
     if (!_canNavigate) return;
-    // Scrubs ending in one frame (a wheel notch and the snap after it)
-    // settle once, against the page the earliest of them started on.
-    _scrubSettleFrom ??= _scrubStartIndex;
-    final gen = ++_scrubSettleGen;
-    // After the frame: a bar typically ends its scrub from a scroll
-    // notification or its own dispose, mid-build or mid-layout.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (gen != _scrubSettleGen || !_canNavigate || _scrubbing) return;
-      final start = _scrubSettleFrom;
-      _scrubSettleFrom = null;
-      _precacheAround(_currentIndex);
-      if (_currentIndex != start) _announcePage(_currentIndex);
-    });
-    // Nothing else may be drawing: the callback needs a frame of its own.
-    WidgetsBinding.instance.ensureVisualUpdate();
+    _precacheAround(_currentIndex);
+    if (_currentIndex != _scrubStartIndex) _announcePage(_currentIndex);
   }
 
   /// The bar slot's content: [Viewfinder.thumbnailBar], or the built-in
@@ -1350,12 +1325,10 @@ class _ViewfinderState extends State<Viewfinder> {
   /// jumps against the tail's decay re-arms immediately; otherwise
   /// the lock lasts until the stream pauses for [_kWheelCooldown].
   ///
-  /// Called from the per-page listeners and, while the transition
-  /// animation makes those unreachable, from the outer observation
-  /// listener — [event] identity dedupes the overlap.
+  /// Called through the pointer-signal resolver, once per event, from
+  /// the per-page listeners and, while the transition animation makes
+  /// those unreachable, from the outer listener.
   void _onWheelPageDelta(PointerScrollEvent event, double delta) {
-    if (identical(event, _lastWheelEvent)) return;
-    _lastWheelEvent = event;
     if (delta == 0) return;
     if (_wheelLocked) {
       final a = delta.abs();
@@ -1425,7 +1398,14 @@ class _ViewfinderState extends State<Viewfinder> {
       event.scrollDelta,
       widget.pagerAxis,
     );
-    if (along.abs() > cross.abs()) _onWheelPageDelta(event, along);
+    if (along.abs() <= cross.abs()) return;
+    // Through the resolver, like the per-page listeners: it runs one
+    // callback per event, the first registered — a reachable page's,
+    // which is deeper and sees the event first.
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _onWheelPageDelta(event, along),
+    );
   }
 
   /// Distance the scroll position currently sits beyond its extents
@@ -1679,7 +1659,8 @@ class _ViewfinderState extends State<Viewfinder> {
     // — this outer listener keeps the wheel handler fed through the
     // momentum tail. Restricted by its handler to the locked/settling
     // window so idle wheel handling stays with the per-page listeners;
-    // the event-identity dedupe absorbs the overlap. Mounted
+    // the pointer-signal resolver gives an event reaching both to the
+    // page's. Mounted
     // unconditionally — gating it on the mode would recreate the
     // PageView (and every page's zoom) on a runtime mouseWheelBehavior
     // flip.
@@ -1765,8 +1746,14 @@ class _ViewfinderState extends State<Viewfinder> {
     // Above the pager, the overlays and the bar: everything the gallery
     // builds reads its state from here.
     body = GalleryInternalsScope(
-      internals: _internals,
-      gallery: widget,
+      // For the built-in strip only. Equal from build to build until
+      // the items change (method tear-offs of one object are equal).
+      internals: GalleryInternals(
+        itemBuilder: widget.itemBuilder,
+        itemContext: context,
+        scrubTo: _scrubTo,
+        endScrub: _endScrub,
+      ),
       child: _GalleryScope(
         data: ViewfinderGalleryData._(
           controller: _controller,

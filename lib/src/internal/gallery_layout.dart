@@ -17,7 +17,7 @@ import 'package:viewfinder/src/thumbnails.dart';
 /// removing the bar or the overlays never recreates the pager.
 /// Internal — `Viewfinder` uses this to keep its build method
 /// declarative.
-class GalleryLayout extends StatefulWidget {
+class GalleryLayout extends StatelessWidget {
   const GalleryLayout({
     super.key,
     required this.position,
@@ -32,44 +32,23 @@ class GalleryLayout extends StatefulWidget {
   final Widget? bar;
 
   @override
-  State<GalleryLayout> createState() => _GalleryLayoutState();
-}
-
-enum _Slot { pager, overlays, bar }
-
-/// The bar's measured thickness, written by the layout delegate before
-/// the overlay slot is laid out and read by that slot's
-/// [LayoutBuilder] during the same layout pass.
-class _BarExtent {
-  double value = 0;
-}
-
-class _GalleryLayoutState extends State<GalleryLayout> {
-  final _barExtent = _BarExtent();
-
-  @override
   Widget build(BuildContext context) {
-    final overlays = widget.overlays;
-    final bar = widget.bar;
-    final position = widget.position;
+    final overlays = this.overlays;
+    final bar = this.bar;
     return CustomMultiChildLayout(
-      delegate: _GalleryLayoutDelegate(
-        position: position,
-        barExtent: _barExtent,
-        hasBar: bar != null,
-      ),
+      delegate: _GalleryLayoutDelegate(position: position),
       children: [
-        LayoutId(id: _Slot.pager, child: widget.pager),
+        LayoutId(id: _Slot.pager, child: pager),
         if (overlays != null)
           LayoutId(
             id: _Slot.overlays,
-            // Rebuilt whenever its constraints change, which they do
-            // whenever the bar's thickness does.
+            // The delegate hands the bar's thickness down with the
+            // constraints, so this rebuilds whenever it changes.
             child: LayoutBuilder(
               builder: (context, constraints) => _withEdgeInsetReduced(
                 context,
                 position,
-                bar == null ? 0 : _barExtent.value,
+                (constraints as _OverlayConstraints).covered,
                 overlays,
               ),
             ),
@@ -78,6 +57,26 @@ class _GalleryLayoutState extends State<GalleryLayout> {
       ],
     );
   }
+}
+
+enum _Slot { pager, overlays, bar }
+
+/// The overlay slot's constraints: tight to what the bar leaves, and the
+/// bar's thickness ([covered]) on its edge, so the slot's
+/// [LayoutBuilder] receives the thickness with its layout.
+class _OverlayConstraints extends BoxConstraints {
+  _OverlayConstraints(super.size, {required this.covered}) : super.tight();
+
+  final double covered;
+
+  @override
+  bool operator ==(Object other) =>
+      super == other &&
+      other is _OverlayConstraints &&
+      other.covered == covered;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, covered);
 }
 
 /// [child] with the padding and view padding on [position]'s edge
@@ -111,15 +110,9 @@ Widget _withEdgeInsetReduced(
 }
 
 class _GalleryLayoutDelegate extends MultiChildLayoutDelegate {
-  _GalleryLayoutDelegate({
-    required this.position,
-    required this.barExtent,
-    required this.hasBar,
-  });
+  _GalleryLayoutDelegate({required this.position});
 
   final ViewfinderThumbnailPosition position;
-  final _BarExtent barExtent;
-  final bool hasBar;
 
   bool get _horizontal => position.runsHorizontally;
 
@@ -153,8 +146,6 @@ class _GalleryLayoutDelegate extends MultiChildLayoutDelegate {
         .right => Offset(size.width - extent, 0),
       });
     }
-    barExtent.value = extent;
-
     if (hasChild(_Slot.overlays)) {
       final inner = switch (position) {
         .bottom => Size(size.width, size.height - extent),
@@ -162,7 +153,7 @@ class _GalleryLayoutDelegate extends MultiChildLayoutDelegate {
         .left => Size(size.width - extent, size.height),
         .right => Size(size.width - extent, size.height),
       };
-      layoutChild(_Slot.overlays, BoxConstraints.tight(inner));
+      layoutChild(_Slot.overlays, _OverlayConstraints(inner, covered: extent));
       positionChild(_Slot.overlays, switch (position) {
         .top => Offset(0, extent),
         .left => Offset(extent, 0),
@@ -173,5 +164,5 @@ class _GalleryLayoutDelegate extends MultiChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_GalleryLayoutDelegate oldDelegate) =>
-      oldDelegate.position != position || oldDelegate.hasBar != hasBar;
+      oldDelegate.position != position;
 }

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderCustomMultiChildLayoutBox;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -499,30 +500,105 @@ void main() {
       }
     }
 
-    testWidgets('a custom bar shrinking to zero thickness and back keeps '
-        "the overlays' state", (tester) async {
-      var thickness = 50.0;
-      late StateSetter setThickness;
-      final log = <String>[];
-      await tester.pumpWidget(
-        _app(
-          StatefulBuilder(
-            builder: (context, setState) {
-              setThickness = setState;
-              return Viewfinder(
-                itemCount: 2,
-                thumbnailBar: ViewfinderBar(child: SizedBox(height: thickness)),
-                chromeOverlays: [_LifecycleProbe(log)],
-                itemBuilder: _childItem,
-              );
+    testWidgets('the overlay inset follows the bar when the gallery grows by '
+        'as much as the bar in the same frame', (tester) async {
+      // The overlays keep the same size: their inset follows the bar's
+      // thickness, not their own size.
+      const inset = EdgeInsets.only(bottom: 60);
+      final barHeight = ValueNotifier<double>(20);
+      final galleryHeight = ValueNotifier<double>(300);
+      addTearDown(barHeight.dispose);
+      addTearDown(galleryHeight.dispose);
+      final insets = <double>[];
+      final gallery = Viewfinder(
+        itemCount: 2,
+        thumbnailBar: ViewfinderBar(
+          child: ValueListenableBuilder<double>(
+            valueListenable: barHeight,
+            builder: (context, height, _) => SizedBox(height: height),
+          ),
+        ),
+        chromeOverlays: [
+          Builder(
+            builder: (context) {
+              insets.add(MediaQuery.paddingOf(context).bottom);
+              return const SizedBox.expand(key: Key('overlay'));
             },
+          ),
+        ],
+        itemBuilder: _childItem,
+      );
+
+      /// The constraints the gallery lays its overlay slot out with.
+      BoxConstraints slotConstraints() {
+        var node = tester.renderObject(
+          find.byKey(const Key('overlay')),
+        );
+        while (node.parent is! RenderCustomMultiChildLayoutBox) {
+          node = node.parent!;
+        }
+        return (node as RenderBox).constraints;
+      }
+
+      await tester.pumpWidget(
+        TestApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(800, 600),
+              padding: inset,
+              viewPadding: inset,
+            ),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ValueListenableBuilder<double>(
+                valueListenable: galleryHeight,
+                // The same gallery widget each time: only its size changes.
+                child: gallery,
+                builder: (context, height, gallery) =>
+                    SizedBox(height: height, child: gallery),
+              ),
+            ),
           ),
         ),
       );
-      setThickness(() => thickness = 0);
+      expect(insets.last, 40);
+      final thin = slotConstraints();
+      barHeight.value = 30;
+      galleryHeight.value = 310;
+      await tester.pump();
+      expect(insets.last, 30);
+      // Same size, different thickness: unequal constraints.
+      expect(slotConstraints(), isNot(thin));
+      barHeight.value = 20;
+      galleryHeight.value = 300;
+      await tester.pump();
+      expect(insets.last, 40);
+      expect(slotConstraints(), thin);
+      expect(slotConstraints().hashCode, thin.hashCode);
+    });
+
+    testWidgets('a custom bar shrinking to zero thickness and back keeps '
+        "the overlays' state", (tester) async {
+      final thickness = ValueNotifier<double>(50);
+      addTearDown(thickness.dispose);
+      final log = <String>[];
+      await tester.pumpWidget(
+        _app(
+          ValueListenableBuilder<double>(
+            valueListenable: thickness,
+            builder: (context, height, _) => Viewfinder(
+              itemCount: 2,
+              thumbnailBar: ViewfinderBar(child: SizedBox(height: height)),
+              chromeOverlays: [_LifecycleProbe(log)],
+              itemBuilder: _childItem,
+            ),
+          ),
+        ),
+      );
+      thickness.value = 0;
       await tester.pump();
       await tester.pump();
-      setThickness(() => thickness = 50);
+      thickness.value = 50;
       await tester.pump();
       await tester.pump();
       expect(log, ['init']);
@@ -673,7 +749,14 @@ void main() {
   // -------------------------------------------------------------------
 
   group('scrub', () {
-    late GalleryInternals handle;
+    const barSlot = Key('bar-slot');
+
+    /// The gallery's internal calls, read from the bar slot.
+    GalleryInternals internalsOf(WidgetTester tester) => tester
+        .element(find.byKey(barSlot))
+        .getInheritedWidgetOfExactType<GalleryInternalsScope>()!
+        .internals;
+
     late List<int> resolved;
     late List<int> changes;
     late ViewfinderController controller;
@@ -702,10 +785,10 @@ void main() {
           onPageChanged: changes.add,
           thumbnailBar: ViewfinderBar(
             child: Builder(
-              builder: (context) {
-                handle = GalleryInternalsScope.maybeOf(context)!;
-                return bar?.call(handle) ?? const SizedBox(height: 40);
-              },
+              key: barSlot,
+              builder: (context) =>
+                  bar?.call(GalleryInternalsScope.maybeOf(context)!) ??
+                  const SizedBox(height: 40),
             ),
           ),
           itemBuilder: (context, i) =>
@@ -720,11 +803,27 @@ void main() {
       controller = ViewfinderController();
     });
 
+    testWidgets('the internals stay equal while the items do, and change '
+        'with the item builder', (tester) async {
+      await tester.pumpWidget(gallery());
+      final before = internalsOf(tester);
+      // The gallery rebuilds for a page change; its items do not change.
+      controller.jumpTo(1);
+      await tester.pump();
+      final after = internalsOf(tester);
+      expect(after, isNot(same(before)));
+      expect(after, before);
+      expect(after.hashCode, before.hashCode);
+      // A new widget brings a new item builder.
+      await tester.pumpWidget(gallery());
+      expect(internalsOf(tester), isNot(before));
+    });
+
     testWidgets('scrubTo jumps without animating and reports the page', (
       tester,
     ) async {
       await tester.pumpWidget(gallery());
-      handle.scrubTo(4);
+      internalsOf(tester).scrubTo(4);
       await tester.pump();
       expect(controller.currentIndex, 4);
       expect(changes, [4]);
@@ -746,10 +845,10 @@ void main() {
           wrap: (g) => ColoredBox(color: const Color(0x00000000), child: g),
         ),
       );
-      handle.scrubTo(4);
+      internalsOf(tester).scrubTo(4);
       await tester.pump();
       expect(controller.currentIndex, 4);
-      handle.endScrub();
+      internalsOf(tester).endScrub();
       await tester.pump();
     });
 
@@ -760,16 +859,16 @@ void main() {
       tester.takeAnnouncements();
       resolved.clear();
 
-      handle.scrubTo(3);
+      internalsOf(tester).scrubTo(3);
       await tester.pump();
-      handle.scrubTo(5);
+      internalsOf(tester).scrubTo(5);
       await tester.pump();
       expect(resolved, containsAll([3, 5]));
       expect(resolved, isNot(contains(4)));
       expect(resolved, isNot(contains(6)));
       expect(tester.takeAnnouncements(), isEmpty);
 
-      handle.endScrub();
+      internalsOf(tester).endScrub();
       await tester.pump();
       expect(resolved, containsAll([4, 6]));
       final announcements = tester.takeAnnouncements();
@@ -782,11 +881,11 @@ void main() {
     ) async {
       await tester.pumpWidget(gallery());
       tester.takeAnnouncements();
-      handle.scrubTo(3);
+      internalsOf(tester).scrubTo(3);
       await tester.pump();
-      handle.scrubTo(0);
+      internalsOf(tester).scrubTo(0);
       await tester.pump();
-      handle.endScrub();
+      internalsOf(tester).endScrub();
       await tester.pump();
       expect(tester.takeAnnouncements(), isEmpty);
     });
@@ -794,7 +893,7 @@ void main() {
     testWidgets('a navigation that is not a scrub ends a scrub the bar '
         'never ended', (tester) async {
       await tester.pumpWidget(gallery());
-      handle.scrubTo(3);
+      internalsOf(tester).scrubTo(3);
       await tester.pump();
       resolved.clear();
       controller.jumpTo(6);
@@ -805,21 +904,21 @@ void main() {
     testWidgets('a scrub ended by another navigation refuses scrubTo until '
         'the bar calls endScrub', (tester) async {
       await tester.pumpWidget(gallery());
-      expect(handle.scrubTo(3), isTrue);
+      expect(internalsOf(tester).scrubTo(3), isTrue);
       await tester.pump();
       controller.jumpTo(6);
       // Before the strip rebuilds with the new page.
-      expect(handle.scrubTo(4), isFalse);
+      expect(internalsOf(tester).scrubTo(4), isFalse);
       await tester.pump();
-      expect(handle.scrubTo(4), isFalse);
+      expect(internalsOf(tester).scrubTo(4), isFalse);
       await tester.pump();
       expect(controller.currentIndex, 6);
       tester.takeAnnouncements();
-      handle.endScrub();
+      internalsOf(tester).endScrub();
       await tester.pump();
       // The navigation that ended the scrub already announced its page.
       expect(tester.takeAnnouncements(), isEmpty);
-      expect(handle.scrubTo(4), isTrue);
+      expect(internalsOf(tester).scrubTo(4), isTrue);
       await tester.pump();
       expect(controller.currentIndex, 4);
     });
@@ -850,25 +949,27 @@ void main() {
         await tester.pumpWidget(
           gallery(mouseWheelBehavior: ViewfinderMouseWheelBehavior.paging),
         );
-        handle.scrubTo(3);
+        internalsOf(tester).scrubTo(3);
         await tester.pump();
         resolved.clear();
         await navigate(tester);
         await tester.pumpAndSettle();
         expect(controller.currentIndex, 4);
         expect(resolved, containsAll([3, 5]));
-        expect(handle.scrubTo(1), isFalse);
+        expect(internalsOf(tester).scrubTo(1), isFalse);
       });
     }
 
-    testWidgets('endScrub schedules the frame that precaches and '
-        'announces', (tester) async {
+    testWidgets('endScrub precaches and announces at once, without waiting '
+        'for a frame', (tester) async {
       await tester.pumpWidget(gallery());
-      handle.scrubTo(3);
+      internalsOf(tester).scrubTo(3);
       await tester.pumpAndSettle();
-      expect(tester.binding.hasScheduledFrame, isFalse);
-      handle.endScrub();
-      expect(tester.binding.hasScheduledFrame, isTrue);
+      tester.takeAnnouncements();
+      resolved.clear();
+      internalsOf(tester).endScrub();
+      expect(resolved, containsAll([2, 4]));
+      expect(tester.takeAnnouncements().single.message, 'Photo 4 of 10');
     });
 
     testWidgets('scrubTo the current page stops a page turn in flight', (
@@ -876,7 +977,7 @@ void main() {
     ) async {
       await tester.pumpWidget(gallery());
       controller.animateTo(8);
-      handle.scrubTo(0);
+      internalsOf(tester).scrubTo(0);
       await tester.pumpAndSettle();
       expect(controller.currentIndex, 0);
     });
@@ -885,7 +986,7 @@ void main() {
         'that is leaving with it', (tester) async {
       final key = GlobalKey();
       await tester.pumpWidget(gallery(key: key));
-      final stale = handle;
+      final stale = internalsOf(tester);
       // Reparenting deactivates the gallery for the rest of this build.
       await tester.pumpWidget(
         gallery(
@@ -911,7 +1012,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(gallery());
-      handle.scrubTo(3);
+      internalsOf(tester).scrubTo(3);
       await tester.pump();
       resolved.clear();
       await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
@@ -923,7 +1024,7 @@ void main() {
     testWidgets('a strip ending its scrub while the gallery unmounts does '
         'not throw', (tester) async {
       await tester.pumpWidget(gallery(bar: (g) => _EndScrubOnDispose(g)));
-      handle.scrubTo(3);
+      internalsOf(tester).scrubTo(3);
       await tester.pump();
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
@@ -934,7 +1035,7 @@ void main() {
       await tester.pumpWidget(gallery(loop: true, itemCount: 6));
       final page = tester.widget<PageView>(find.byType(PageView)).controller!;
       final start = page.page!;
-      handle.scrubTo(5);
+      internalsOf(tester).scrubTo(5);
       await tester.pump();
       expect(page.page, start - 1);
       expect(controller.currentIndex, 5);
@@ -949,11 +1050,11 @@ void main() {
       addTearDown(chrome.dispose);
       await tester.pumpWidget(gallery(chrome: chrome));
       for (var i = 0; i < 5; i++) {
-        handle.scrubTo(1);
+        internalsOf(tester).scrubTo(1);
         await tester.pump(const Duration(milliseconds: 600));
       }
       expect(chrome.visible, isTrue);
-      handle.endScrub();
+      internalsOf(tester).endScrub();
       await tester.pump(const Duration(milliseconds: 1100));
       expect(chrome.visible, isFalse);
     });
@@ -1195,6 +1296,22 @@ void main() {
       expect(controller.currentIndex, 3);
       expect(_stripPosition(tester).pixels, closeTo(3 * _extent, 0.5));
       expect(_tileCenter(tester, 3).dx, closeTo(400, 0.5));
+    });
+
+    testWidgets('a drag that never moves the strip ends its session, so the '
+        'strip follows the next page change', (tester) async {
+      await tester.pumpWidget(gallery());
+      await tester.pumpAndSettle();
+      // Past the slop, then released where the drag started.
+      final gesture = await tester.startGesture(stripCenter(tester));
+      await gesture.moveBy(const Offset(-(kTouchSlop + 1), 0));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(controller.currentIndex, 0);
+      controller.jumpTo(10);
+      await tester.pumpAndSettle();
+      expect(_tileCenter(tester, 10).dx, closeTo(400, 0.5));
     });
 
     testWidgets('the page follows the finger before it lifts', (tester) async {
@@ -1467,19 +1584,18 @@ void main() {
     testWidgets('a rebuild before the first scroll update keeps the drag', (
       tester,
     ) async {
-      late StateSetter rebuild;
+      final rebuilds = ValueNotifier<int>(0);
+      addTearDown(rebuilds.dispose);
       await tester.pumpWidget(
-        StatefulBuilder(
-          builder: (context, setState) {
-            rebuild = setState;
-            return gallery();
-          },
+        ValueListenableBuilder<int>(
+          valueListenable: rebuilds,
+          builder: (context, _, _) => gallery(),
         ),
       );
       await tester.pumpAndSettle();
       final gesture = await tester.startGesture(stripCenter(tester));
       await gesture.moveBy(const Offset(-(kTouchSlop + 1), 0));
-      rebuild(() {});
+      rebuilds.value++;
       await tester.pump();
       for (var i = 0; i < 10; i++) {
         await gesture.moveBy(const Offset(-3 * _extent / 10, 0));
@@ -1493,23 +1609,24 @@ void main() {
     });
 
     group('a config rebuilt inline (closures make it unequal every build)', () {
-      late StateSetter rebuild;
+      late ValueNotifier<int> rebuilds;
+
+      setUp(() => rebuilds = ValueNotifier<int>(0));
+      tearDown(() => rebuilds.dispose());
 
       Widget inlineGallery({ValueChanged<int>? onPageChanged}) => _app(
-        StatefulBuilder(
-          builder: (context, setState) {
-            rebuild = setState;
-            return Viewfinder(
-              itemCount: 60,
-              controller: controller,
-              onPageChanged: onPageChanged,
-              thumbnails: ViewfinderThumbnails(
-                safeArea: false,
-                semanticLabelBuilder: (index, selected) => 'T$index',
-              ),
-              itemBuilder: _childItem,
-            );
-          },
+        ValueListenableBuilder<int>(
+          valueListenable: rebuilds,
+          builder: (context, _, _) => Viewfinder(
+            itemCount: 60,
+            controller: controller,
+            onPageChanged: onPageChanged,
+            thumbnails: ViewfinderThumbnails(
+              safeArea: false,
+              semanticLabelBuilder: (index, selected) => 'T$index',
+            ),
+            itemBuilder: _childItem,
+          ),
         ),
       );
 
@@ -1521,14 +1638,14 @@ void main() {
         await _slowDrag(tester, stripCenter(tester), const Offset(-300, 0));
         await tester.pumpAndSettle();
         expect(_stripPosition(tester).pixels, closeTo(300, 0.5));
-        rebuild(() {});
+        rebuilds.value++;
         await tester.pumpAndSettle();
         expect(_stripPosition(tester).pixels, closeTo(300, 0.5));
       });
 
       testWidgets('still animates the strip to a new page', (tester) async {
         await tester.pumpWidget(
-          inlineGallery(onPageChanged: (_) => rebuild(() {})),
+          inlineGallery(onPageChanged: (_) => rebuilds.value++),
         );
         await tester.pumpAndSettle();
         controller.jumpTo(15);
@@ -1544,20 +1661,18 @@ void main() {
 
     testWidgets('turning selectOnScroll off mid-drag leaves the strip '
         'following the page', (tester) async {
-      var scrub = true;
-      late StateSetter setScrub;
+      final scrub = ValueNotifier<bool>(true);
+      addTearDown(scrub.dispose);
       await tester.pumpWidget(
-        StatefulBuilder(
-          builder: (context, setState) {
-            setScrub = setState;
-            return gallery(
-              itemCount: 60,
-              thumbnails: ViewfinderThumbnails(
-                selectOnScroll: scrub,
-                safeArea: false,
-              ),
-            );
-          },
+        ValueListenableBuilder<bool>(
+          valueListenable: scrub,
+          builder: (context, selectOnScroll, _) => gallery(
+            itemCount: 60,
+            thumbnails: ViewfinderThumbnails(
+              selectOnScroll: selectOnScroll,
+              safeArea: false,
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -1567,7 +1682,7 @@ void main() {
         const Offset(-2 * _extent, 0),
         release: false,
       );
-      setScrub(() => scrub = false);
+      scrub.value = false;
       await tester.pump();
       await gesture.up();
       await tester.pumpAndSettle();

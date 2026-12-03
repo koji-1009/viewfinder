@@ -309,17 +309,15 @@ void main() {
       'attaches new', (tester) async {
     final a = ViewfinderImageController();
     final b = ViewfinderImageController();
-    var active = a;
-    late StateSetter setActive;
+    final active = ValueNotifier(a);
+    addTearDown(active.dispose);
     await tester.pumpWidget(
       TestApp(
-        home: StatefulBuilder(
-          builder: (_, setState) {
-            setActive = setState;
-            return TestScaffold(
-              body: ViewfinderImage(image: memoryImage(), controller: active),
-            );
-          },
+        home: ValueListenableBuilder<ViewfinderImageController>(
+          valueListenable: active,
+          builder: (_, controller, _) => TestScaffold(
+            body: ViewfinderImage(image: memoryImage(), controller: controller),
+          ),
         ),
       ),
     );
@@ -328,7 +326,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(a.scale, greaterThan(1.01));
 
-    setActive(() => active = b);
+    active.value = b;
     await tester.pumpAndSettle();
     // The old controller detached: it no longer observes the viewer, so it
     // reports the detached default rather than its last (zoomed) reading.
@@ -348,22 +346,22 @@ void main() {
     tester,
   ) async {
     final controller = ViewfinderImageController();
-    var scale = const ViewfinderInitialScale.contain();
-    late StateSetter setScale;
+    final scale = ValueNotifier<ViewfinderInitialScale>(
+      const ViewfinderInitialScale.contain(),
+    );
+    addTearDown(scale.dispose);
     await tester.pumpWidget(
       TestApp(
-        home: StatefulBuilder(
-          builder: (_, setState) {
-            setScale = setState;
-            return TestScaffold(
-              body: ViewfinderImage(
-                image: memoryImage(),
-                controller: controller,
-                initialScale: scale,
-                maxScale: 10,
-              ),
-            );
-          },
+        home: ValueListenableBuilder<ViewfinderInitialScale>(
+          valueListenable: scale,
+          builder: (_, initialScale, _) => TestScaffold(
+            body: ViewfinderImage(
+              image: memoryImage(),
+              controller: controller,
+              initialScale: initialScale,
+              maxScale: 10,
+            ),
+          ),
         ),
       ),
     );
@@ -371,7 +369,7 @@ void main() {
     expect(controller.scale, closeTo(1.0, 0.001));
     expect(controller.currentTransform.storage[0], closeTo(1.0, 0.001));
 
-    setScale(() => scale = const ViewfinderInitialScale.contain(2.5));
+    scale.value = const ViewfinderInitialScale.contain(2.5);
     await tester.pumpAndSettle();
     // The transform snaps to the new baseline; the relative scale
     // reads 1.0 again because the baseline itself moved.
@@ -386,17 +384,15 @@ void main() {
       // Distinct providers (different tags) → equality returns false,
       // mirroring real-world swap-in.
       final controller = ViewfinderImageController();
-      var current = memoryImage('a');
-      late StateSetter setImage;
+      final current = ValueNotifier<ImageProvider>(memoryImage('a'));
+      addTearDown(current.dispose);
       await tester.pumpWidget(
         TestApp(
-          home: StatefulBuilder(
-            builder: (_, setState) {
-              setImage = setState;
-              return TestScaffold(
-                body: ViewfinderImage(image: current, controller: controller),
-              );
-            },
+          home: ValueListenableBuilder<ImageProvider>(
+            valueListenable: current,
+            builder: (_, image, _) => TestScaffold(
+              body: ViewfinderImage(image: image, controller: controller),
+            ),
           ),
         ),
       );
@@ -406,7 +402,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.scaleState, ViewfinderScaleState.zoomed);
 
-      setImage(() => current = memoryImage('b'));
+      current.value = memoryImage('b');
       await tester.pump();
       // Transform reset is synchronous via didUpdateWidget.
       expect(controller.scaleState, ViewfinderScaleState.initial);
@@ -422,22 +418,21 @@ void main() {
       // the key, not from the child reference. A fresh Text() per
       // rebuild with the same contentKey must keep the user's zoom.
       final controller = ViewfinderImageController();
-      late StateSetter bumpRebuild;
+      final rebuilds = ValueNotifier<int>(0);
+      addTearDown(rebuilds.dispose);
       await tester.pumpWidget(
         TestApp(
-          home: StatefulBuilder(
-            builder: (_, setState) {
-              bumpRebuild = setState;
-              // ignore: prefer_const_constructors
-              return TestScaffold(
-                body: ViewfinderImage.child(
-                  controller: controller,
-                  contentKey: 'main',
-                  // ignore: prefer_const_constructors
-                  child: Text('arbitrary', textDirection: TextDirection.ltr),
-                ),
-              );
-            },
+          home: ValueListenableBuilder<int>(
+            valueListenable: rebuilds,
+            // ignore: prefer_const_constructors
+            builder: (_, _, _) => TestScaffold(
+              body: ViewfinderImage.child(
+                controller: controller,
+                contentKey: 'main',
+                // ignore: prefer_const_constructors
+                child: Text('arbitrary', textDirection: TextDirection.ltr),
+              ),
+            ),
           ),
         ),
       );
@@ -447,7 +442,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.scaleState, ViewfinderScaleState.zoomed);
 
-      bumpRebuild(() {});
+      rebuilds.value++;
       await tester.pump();
       expect(controller.scaleState, ViewfinderScaleState.zoomed);
     },
@@ -457,21 +452,19 @@ void main() {
     'ViewfinderImage.child: changing contentKey resets the transform',
     (tester) async {
       final controller = ViewfinderImageController();
-      Object key = 'photo-1';
-      late StateSetter setKey;
+      final key = ValueNotifier<Object>('photo-1');
+      addTearDown(key.dispose);
       await tester.pumpWidget(
         TestApp(
-          home: StatefulBuilder(
-            builder: (_, setState) {
-              setKey = setState;
-              return TestScaffold(
-                body: ViewfinderImage.child(
-                  controller: controller,
-                  contentKey: key,
-                  child: const SizedBox.expand(),
-                ),
-              );
-            },
+          home: ValueListenableBuilder<Object>(
+            valueListenable: key,
+            builder: (_, contentKey, _) => TestScaffold(
+              body: ViewfinderImage.child(
+                controller: controller,
+                contentKey: contentKey,
+                child: const SizedBox.expand(),
+              ),
+            ),
           ),
         ),
       );
@@ -481,7 +474,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.scaleState, ViewfinderScaleState.zoomed);
 
-      setKey(() => key = 'photo-2');
+      key.value = 'photo-2';
       await tester.pump();
       expect(controller.scaleState, ViewfinderScaleState.initial);
     },
@@ -495,12 +488,13 @@ void main() {
       // not touch the transform.
       final controller = ViewfinderImageController();
       var rebuilds = 0;
-      late StateSetter bumpRebuild;
+      final rebuild = ValueNotifier<int>(0);
+      addTearDown(rebuild.dispose);
       await tester.pumpWidget(
         TestApp(
-          home: StatefulBuilder(
-            builder: (_, setState) {
-              bumpRebuild = setState;
+          home: ValueListenableBuilder<int>(
+            valueListenable: rebuild,
+            builder: (_, _, _) {
               rebuilds++;
               return TestScaffold(
                 body: ViewfinderImage(
@@ -519,7 +513,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.scaleState, ViewfinderScaleState.zoomed);
 
-      bumpRebuild(() {}); // trigger an idempotent rebuild
+      rebuild.value++; // trigger an idempotent rebuild
       await tester.pump();
       expect(rebuilds, greaterThan(1));
       // Same image bytes → no swap → user zoom preserved.
@@ -595,26 +589,24 @@ void main() {
   ) async {
     final a = ViewfinderController();
     final b = ViewfinderController();
-    var active = a;
-    late StateSetter setActive;
+    final active = ValueNotifier(a);
+    addTearDown(active.dispose);
     await tester.pumpWidget(
       TestApp(
-        home: StatefulBuilder(
-          builder: (_, setState) {
-            setActive = setState;
-            return TestScaffold(
-              body: Viewfinder(
-                itemCount: 2,
-                controller: active,
-                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-              ),
-            );
-          },
+        home: ValueListenableBuilder<ViewfinderController>(
+          valueListenable: active,
+          builder: (_, controller, _) => TestScaffold(
+            body: Viewfinder(
+              itemCount: 2,
+              controller: controller,
+              itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+            ),
+          ),
         ),
       ),
     );
     await settleImages(tester);
-    setActive(() => active = b);
+    active.value = b;
     await tester.pumpAndSettle();
     // After swap, new controller should drive the gallery.
     b.animateTo(1);
@@ -627,25 +619,23 @@ void main() {
     tester,
   ) async {
     // Build with 3 items, swap to 1. No crash; remaining controllers stay.
-    var count = 3;
-    late StateSetter setCount;
+    final count = ValueNotifier<int>(3);
+    addTearDown(count.dispose);
     await tester.pumpWidget(
       TestApp(
-        home: StatefulBuilder(
-          builder: (_, setState) {
-            setCount = setState;
-            return TestScaffold(
-              body: Viewfinder(
-                itemCount: count,
-                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-              ),
-            );
-          },
+        home: ValueListenableBuilder<int>(
+          valueListenable: count,
+          builder: (_, itemCount, _) => TestScaffold(
+            body: Viewfinder(
+              itemCount: itemCount,
+              itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+            ),
+          ),
         ),
       ),
     );
     await settleImages(tester);
-    setCount(() => count = 1);
+    count.value = 1;
     await tester.pumpAndSettle();
     // Shrinking itemCount should dispose out-of-range controllers
     // without throwing.
@@ -3004,32 +2994,32 @@ void main() {
   testWidgets('Viewfinder: a shrinking itemCount re-clamps in place instead of '
       'notifying from the build phase', (tester) async {
     final controller = ViewfinderController(initialIndex: 4);
-    var count = 5;
+    final count = ValueNotifier<int>(5);
+    final rebuilds = ValueNotifier<int>(0);
+    addTearDown(count.dispose);
+    addTearDown(rebuilds.dispose);
     var notifications = 0;
     int? readByDescendant;
-    late StateSetter setOuter;
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              setOuter = setState;
-              return Viewfinder(
-                itemCount: count,
-                controller: controller,
-                // Built in the same frame, after `didUpdateWidget`:
-                // it must never see an index past the new range.
-                chromeOverlays: [
-                  Builder(
-                    builder: (context) {
-                      readByDescendant = controller.currentIndex;
-                      return const SizedBox.shrink();
-                    },
-                  ),
-                ],
-                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-              );
-            },
+          body: ListenableBuilder(
+            listenable: Listenable.merge([count, rebuilds]),
+            builder: (context, _) => Viewfinder(
+              itemCount: count.value,
+              controller: controller,
+              // Built in the same frame, after `didUpdateWidget`:
+              // it must never see an index past the new range.
+              chromeOverlays: [
+                Builder(
+                  builder: (context) {
+                    readByDescendant = controller.currentIndex;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ],
+              itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+            ),
           ),
         ),
       ),
@@ -3039,11 +3029,11 @@ void main() {
     // mid-build.
     controller.addListener(() {
       notifications++;
-      setOuter(() {});
+      rebuilds.value++;
     });
     await settleImages(tester);
 
-    setOuter(() => count = 2);
+    count.value = 2;
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(controller.currentIndex, 1);
@@ -3813,14 +3803,14 @@ void main() {
     // in activate, the controller would be left detached.
     final key = GlobalKey();
     final controller = ViewfinderImageController();
-    var inA = true;
-    late StateSetter setSlot;
+    final inA = ValueNotifier<bool>(true);
+    addTearDown(inA.dispose);
     await tester.pumpWidget(
       TestApp(
         home: TestScaffold(
-          body: StatefulBuilder(
-            builder: (_, setState) {
-              setSlot = setState;
+          body: ValueListenableBuilder<bool>(
+            valueListenable: inA,
+            builder: (_, slotA, _) {
               final viewer = ViewfinderImage(
                 key: key,
                 image: memoryImage(),
@@ -3828,8 +3818,8 @@ void main() {
               );
               return Column(
                 children: [
-                  Expanded(child: inA ? viewer : const SizedBox.expand()),
-                  Expanded(child: inA ? const SizedBox.expand() : viewer),
+                  Expanded(child: slotA ? viewer : const SizedBox.expand()),
+                  Expanded(child: slotA ? const SizedBox.expand() : viewer),
                 ],
               );
             },
@@ -3845,7 +3835,7 @@ void main() {
     expect(controller.scaleState, ViewfinderScaleState.zoomed);
 
     // Move to slot B — same State, deactivate then activate.
-    setSlot(() => inA = false);
+    inA.value = false;
     await tester.pumpAndSettle();
 
     // After the move, the controller is still bound and reads the
@@ -4377,21 +4367,19 @@ void main() {
       'current page', (tester) async {
     final a = ViewfinderController();
     final b = ViewfinderController();
-    var active = a;
-    late StateSetter setController;
+    final active = ValueNotifier(a);
+    addTearDown(active.dispose);
     await tester.pumpWidget(
       TestApp(
-        home: StatefulBuilder(
-          builder: (_, setState) {
-            setController = setState;
-            return TestScaffold(
-              body: Viewfinder(
-                itemCount: 3,
-                controller: active,
-                itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
-              ),
-            );
-          },
+        home: ValueListenableBuilder<ViewfinderController>(
+          valueListenable: active,
+          builder: (_, controller, _) => TestScaffold(
+            body: Viewfinder(
+              itemCount: 3,
+              controller: controller,
+              itemBuilder: (_, _) => ViewfinderItem(image: memoryImage()),
+            ),
+          ),
         ),
       ),
     );
@@ -4400,7 +4388,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(a.currentIndex, 2);
 
-    setController(() => active = b);
+    active.value = b;
     await tester.pumpAndSettle();
     expect(b.currentIndex, 2);
   });
