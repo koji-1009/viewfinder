@@ -855,8 +855,7 @@ class _ViewfinderState extends State<Viewfinder> {
   bool _wheelSettling = false;
   double _wheelLockedSign = 0;
   double _wheelLastAbsDelta = 0;
-  int _wheelSettleGen = 0;
-  Timer? _wheelCooldown;
+  Duration? _wheelLastEventAt;
   // The chrome controller the system-UI sync is currently listening to.
   ViewfinderChromeController? _systemUiChrome;
   // The bar's scrub in progress (see _beginScrub): while there is one,
@@ -874,12 +873,6 @@ class _ViewfinderState extends State<Viewfinder> {
       widget.itemCount == 0 ? 0 : raw % widget.itemCount;
 
   ViewfinderChromeController? get _chrome => widget.chromeController;
-
-  void _onChromeToggleRequested() {
-    final chrome = _chrome;
-    if (chrome == null) return;
-    chrome.toggle();
-  }
 
   void _syncChromeWithZoom() {
     final chrome = _chrome;
@@ -923,15 +916,13 @@ class _ViewfinderState extends State<Viewfinder> {
   ViewfinderImageController _imageControllerFor(int index) {
     return _imageControllers.putIfAbsent(index, () {
       final c = ViewfinderImageController();
-      c.addListener(() => _onImageControllerUpdate(index));
+      c.addListener(() => _onImageControllerUpdate(index, c));
       return c;
     });
   }
 
-  void _onImageControllerUpdate(int rawIndex) {
+  void _onImageControllerUpdate(int rawIndex, ViewfinderImageController c) {
     if (rawIndex != _currentRawIndex) return;
-    final c = _imageControllers[rawIndex];
-    if (c == null) return;
     // The swipe lock, the dismiss gate, and PopScope.canPop are
     // derived in build from this controller; _bump coalesces to state
     // transitions, so this is not a per-frame rebuild.
@@ -945,9 +936,6 @@ class _ViewfinderState extends State<Viewfinder> {
     _lastReportedScaleState = state;
     widget.onScaleStateChanged?.call(logicalIndex, state);
   }
-
-  bool _canSwipeAlongPager(ViewfinderImageController c) =>
-      c.canSwipe(widget.pagerAxis);
 
   /// Reset the current image's zoom if it's zoomed in. Returns true when
   /// a reset was performed — useful for intercepting custom back-button
@@ -1079,13 +1067,7 @@ class _ViewfinderState extends State<Viewfinder> {
   /// Plain (non-looping) itemCount change.
   void _reclampBoundedItemCount() {
     // Dispose per-slot controllers that fell off the right edge.
-    final toRemove = <int>[];
-    for (final entry in _imageControllers.entries) {
-      if (entry.key >= widget.itemCount) toRemove.add(entry.key);
-    }
-    for (final k in toRemove) {
-      _imageControllers.remove(k)!.dispose();
-    }
+    _disposeImageControllersWhere((raw) => raw >= widget.itemCount);
     // The current page may have fallen off the right edge (itemCount
     // shrank) or the gallery may now be empty. Re-clamp so the
     // semantic label, scroll position, and PageView builder stay in
@@ -1109,9 +1091,10 @@ class _ViewfinderState extends State<Viewfinder> {
 
   /// The raw↔logical mapping changed (loop toggled, or the modulus
   /// under a looping pager). Rebase: drop every per-slot controller
-  /// (raw keys from the old mapping are meaningless now — disposal
-  /// is guarded, so still-mounted pages detach harmlessly) and jump
-  /// the pager to a fresh raw base for the preserved logical page.
+  /// (raw keys from the old mapping are meaningless now; still-mounted
+  /// pages release them afterwards, as `removeListener` is allowed
+  /// after dispose) and start the pager over on a fresh raw base for
+  /// the preserved logical page.
   void _rebaseLoopMapping() {
     for (final c in _imageControllers.values) {
       c.dispose();
@@ -1123,22 +1106,18 @@ class _ViewfinderState extends State<Viewfinder> {
     _currentIndex = _clampIndex(_currentIndex);
     _controller._adoptIndex(_currentIndex);
     _currentRawIndex = _rawBaseFor(_currentIndex);
-    // Jump after the PageView has rebuilt with the new (un)bounded
-    // extents — jumping now would clamp the raw base against the old
-    // ones (e.g. a bounded pager turning loop on lands on the last
-    // page instead).
-    final target = _currentRawIndex;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pageController.hasClients) return;
-      if (_currentRawIndex == target) {
-        _pageController.jumpToPage(target);
-      }
-    });
+    // A new index space is a new scroll position: the pager, keyed by
+    // its controller, rebuilds on a fresh one that starts on the new
+    // base at its layout ([PageController.initialPage]) — against the
+    // new (un)bounded extents, where a jump now would clamp against the
+    // old ones. The old controller is disposed while the pager still
+    // holds it; the pager lets go of it when it rebuilds.
+    _pageController.dispose();
+    _pageController = PageController(initialPage: _currentRawIndex);
   }
 
   @override
   void dispose() {
-    _wheelCooldown?.cancel();
     if (widget.immersiveSystemUi) {
       _detachSystemUi(restore: true);
     }
@@ -1213,13 +1192,17 @@ class _ViewfinderState extends State<Viewfinder> {
   void _pruneLoopControllers() {
     if (!_loopEnabled) return;
     final keep = widget.precacheAdjacent + 3;
-    final stale = [
-      for (final k in _imageControllers.keys)
-        if ((k - _currentRawIndex).abs() > keep) k,
-    ];
-    for (final k in stale) {
-      _imageControllers.remove(k)!.dispose();
-    }
+    _disposeImageControllersWhere(
+      (raw) => (raw - _currentRawIndex).abs() > keep,
+    );
+  }
+
+  void _disposeImageControllersWhere(bool Function(int raw) test) {
+    _imageControllers.removeWhere((raw, c) {
+      if (!test(raw)) return false;
+      c.dispose();
+      return true;
+    });
   }
 
   void _onPageChanged(int rawIndex) {
@@ -1318,23 +1301,6 @@ class _ViewfinderState extends State<Viewfinder> {
   /// navigation precaches and announces its own page.
   Future<void> _goTo(int index, {bool animate = true, bool scrub = false}) {
     if (!scrub) _scrub = null;
-    if (!_pageController.hasClients ||
-        !_pageController.position.hasViewportDimension) {
-      // The PageView's position gets its dimensions on first layout. A
-      // navigation issued before that (e.g. controller.jumpTo right
-      // after build) would only rewrite the position's startup page —
-      // no onPageChanged — leaving the gallery's own index bookkeeping
-      // behind. Run after the layout instead.
-      final completer = Completer<void>();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          completer.complete(_goTo(index, animate: animate, scrub: scrub));
-        } else {
-          completer.complete();
-        }
-      });
-      return completer.future;
-    }
     final int targetRaw;
     if (_loopEnabled) {
       // Wrap the target and travel the shortest way around the loop —
@@ -1347,6 +1313,18 @@ class _ViewfinderState extends State<Viewfinder> {
       targetRaw = (_navTargetRaw ?? _currentRawIndex) + delta;
     } else {
       targetRaw = _clampIndex(index);
+    }
+    // The pager is built with the gallery, so it is attached here, as
+    // [PageController.jumpToPage] asserts.
+    if (!_pageController.position.hasViewportDimension) {
+      // Before the pager's first layout the page applies at that
+      // layout, without animation, as [PageController.jumpToPage] does
+      // then — and the pager reports no page change for it, so record
+      // the change here.
+      _navTargetRaw = null;
+      _pageController.jumpToPage(targetRaw);
+      if (targetRaw != _currentRawIndex) _onPageChanged(targetRaw);
+      return Future<void>.value();
     }
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) == true;
     if (animate && !reduceMotion) {
@@ -1411,6 +1389,14 @@ class _ViewfinderState extends State<Viewfinder> {
   /// those unreachable, from the outer listener.
   void _onWheelPageDelta(PointerScrollEvent event, double delta) {
     if (delta == 0) return;
+    // The pause is measured on the events' own timestamps, as
+    // VelocityTracker reads the stream: a stream that resumes after
+    // the cooldown starts over.
+    if (_wheelPausedBefore(event.timeStamp)) {
+      _wheelLocked = false;
+      _wheelAccum = 0;
+    }
+    _wheelLastEventAt = event.timeStamp;
     if (_wheelLocked) {
       final a = delta.abs();
       final newGesture =
@@ -1419,7 +1405,6 @@ class _ViewfinderState extends State<Viewfinder> {
               a > _wheelLastAbsDelta * _kWheelNewGestureJumpFactor);
       if (!newGesture) {
         _wheelLastAbsDelta = a;
-        _armWheelCooldown();
         return;
       }
       _wheelLocked = false;
@@ -1429,37 +1414,31 @@ class _ViewfinderState extends State<Viewfinder> {
       _wheelAccum = 0;
     }
     _wheelAccum += delta;
-    _armWheelCooldown();
     if (_wheelAccum.abs() < _kWheelPageThreshold) return;
     _wheelAccum = 0;
     _wheelLocked = true;
     _wheelLockedSign = delta.sign;
     _wheelLastAbsDelta = delta.abs();
+    final visualStep = _effectiveReverse ? -1 : 1;
+    _goTo(_navBaseIndex + (delta > 0 ? visualStep : -visualStep));
     // While the transition animates, the Scrollable's children are not
     // hit-testable and the momentum tail would reach the PageView's
     // own wheel handler and raw-scroll the settling pager — flip to
-    // NeverScrollableScrollPhysics for exactly that window. The
-    // generation guard keeps a rapid follow-up swipe's window open
-    // when the interrupted animation's future completes.
-    final gen = ++_wheelSettleGen;
-    setState(() => _wheelSettling = true);
-    final visualStep = _effectiveReverse ? -1 : 1;
-    _goTo(_navBaseIndex + (delta > 0 ? visualStep : -visualStep))
-        .whenComplete(() {
-          if (mounted && gen == _wheelSettleGen) {
-            setState(() => _wheelSettling = false);
-          }
-        });
+    // NeverScrollableScrollPhysics for exactly that window, until the
+    // pager's scroll ends (see [_handlePagerNotification]). A turn that
+    // did not move the pager (a jump, or the last page) has no window.
+    final settling = _pageController.position.isScrollingNotifier.value;
+    if (settling != _wheelSettling) {
+      setState(() => _wheelSettling = settling);
+    }
   }
 
-  void _armWheelCooldown() {
-    _wheelCooldown?.cancel();
-    _wheelCooldown = Timer(_kWheelCooldown, () {
-      if (!mounted) return;
-      _wheelLocked = false;
-      _wheelAccum = 0;
-    });
-  }
+  /// Whether the wheel stream paused for [_kWheelCooldown] before an
+  /// event at [timeStamp].
+  bool _wheelPausedBefore(Duration timeStamp) => switch (_wheelLastEventAt) {
+    final last? => timeStamp - last >= _kWheelCooldown,
+    null => false,
+  };
 
   /// Backs the observation-only [Listener] around the pager (paging
   /// mode): while the page transition makes the per-page listeners
@@ -1468,13 +1447,13 @@ class _ViewfinderState extends State<Viewfinder> {
     // Native platforms report the end of momentum authoritatively when
     // the user touches the trackpad again; re-arm at once.
     if (event is PointerScrollInertiaCancelEvent) {
-      _wheelCooldown?.cancel();
       _wheelLocked = false;
       _wheelAccum = 0;
       return;
     }
     if (event is! PointerScrollEvent) return;
-    if (!_wheelLocked && !_wheelSettling) return;
+    final locked = _wheelLocked && !_wheelPausedBefore(event.timeStamp);
+    if (!locked && !_wheelSettling) return;
     final (:along, :cross) = splitScrollDelta(
       event.scrollDelta,
       widget.pagerAxis,
@@ -1497,19 +1476,38 @@ class _ViewfinderState extends State<Viewfinder> {
     return 0;
   }
 
+  /// The pager's own scroll notifications — `depth == 0` keeps out any
+  /// scrollable inside a page (a `.child` page's list), whose content
+  /// running out is not the gallery running out of pages.
+  bool _handlePagerNotification(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    switch (n) {
+      // A user drag on the pager ends a scrub a bar never ended.
+      case ScrollStartNotification(dragDetails: _?):
+        _scrub = null;
+      // Reset pages left behind by a completed transition once the
+      // pager comes to rest, rather than in [_onPageChanged]: by
+      // scroll-end the outgoing page has slid off screen, so the zoom
+      // unwinds unseen instead of flashing mid-slide. A wheel turn's
+      // settling window ends here too — after the last of several
+      // chained turns, which end no scroll in between.
+      case ScrollEndNotification():
+        _resetSettledPages();
+        if (_wheelSettling) setState(() => _wheelSettling = false);
+      default:
+        break;
+    }
+    if (widget.dismissOnOverscroll) _trackOverscroll(n);
+    return false;
+  }
+
   /// Overscroll-to-dismiss: accumulate how far the pager was pulled
   /// past its first/last page within one scroll activity and fire the
   /// dismiss callback once past [_kOverscrollDismissExtent]. Handles
   /// both clamping physics (OverscrollNotification) and bouncing
   /// physics (pixels beyond the extents).
-  ///
-  /// `depth == 0` keeps this to the pager's own [Scrollable]: a
-  /// scrollable inside a page (a `.child` page's list) running out of
-  /// content on the same axis is not the gallery running out of pages,
-  /// and its start/end notifications would also reset the accumulator
-  /// mid-gesture.
-  bool _handlePagerNotification(ScrollNotification n) {
-    if (n.depth != 0 || n.metrics.axis != widget.pagerAxis) return false;
+  void _trackOverscroll(ScrollNotification n) {
+    if (n.metrics.axis != widget.pagerAxis) return;
     switch (n) {
       case ScrollStartNotification() || ScrollEndNotification():
         _overscrollAccum = 0;
@@ -1525,16 +1523,26 @@ class _ViewfinderState extends State<Viewfinder> {
     if (!_overscrollDismissed &&
         _overscrollAccum >= _kOverscrollDismissExtent) {
       _overscrollDismissed = true;
-      widget.dismiss?.onDismiss();
+      unawaited(_dismiss());
     }
-    return false;
   }
 
   void _handleEscape() {
     // Two-stage Esc: first collapse any zoom so the Hero transition
     // from here back out stays coherent. Only then dismiss.
     if (resetCurrentImage()) return;
-    widget.dismiss?.onDismiss();
+    unawaited(_dismiss());
+  }
+
+  /// Dismisses the gallery, once [ViewfinderDismiss.confirmDismiss], when
+  /// given, agrees.
+  Future<void> _dismiss() async {
+    final dismiss = widget.dismiss;
+    if (dismiss == null) return;
+    if (dismiss.confirmDismiss case final confirm?) {
+      if (!(await confirm() ?? false) || !mounted) return;
+    }
+    dismiss.onDismiss();
   }
 
   /// Whether the pager's visual order is flipped relative to logical
@@ -1644,10 +1652,13 @@ class _ViewfinderState extends State<Viewfinder> {
     // (coalesced) state transition.
     final currentImage = _imageControllers[_currentRawIndex];
     final swipeLocked =
-        currentImage != null && !_canSwipeAlongPager(currentImage);
+        currentImage != null && !currentImage.canSwipe(widget.pagerAxis);
     final currentZoomed = currentImage?.scaleState == .zoomed;
 
     Widget pageView = PageView.builder(
+      // A replaced controller is a new scroll position: rebuild the
+      // pager rather than let it carry the old position's pixels over.
+      key: ObjectKey(_pageController),
       controller: _pageController,
       scrollDirection: widget.pagerAxis,
       reverse: widget.reverse,
@@ -1712,33 +1723,8 @@ class _ViewfinderState extends State<Viewfinder> {
       },
     );
 
-    if (widget.dismissOnOverscroll) {
-      pageView = NotificationListener<ScrollNotification>(
-        onNotification: _handlePagerNotification,
-        child: pageView,
-      );
-    }
-
-    // Reset pages left behind by a completed transition here, once the
-    // pager comes to rest, rather than in [_onPageChanged] — by scroll-end
-    // the outgoing page has slid off screen, so the zoom unwinds unseen
-    // instead of flashing mid-slide. `depth == 0` keeps it to the pager's
-    // own Scrollable, ignoring any nested scroll (e.g. a page's content).
-    //
-    // A user drag on the pager also ends a scrub a bar never ended.
     pageView = NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (notification.depth != 0) return false;
-        switch (notification) {
-          case ScrollStartNotification(dragDetails: _?):
-            _scrub = null;
-          case ScrollEndNotification():
-            _resetSettledPages();
-          default:
-            break;
-        }
-        return false;
-      },
+      onNotification: _handlePagerNotification,
       child: pageView,
     );
 
@@ -1765,10 +1751,10 @@ class _ViewfinderState extends State<Viewfinder> {
     );
 
     // Tap anywhere on the pager area toggles chrome visibility.
-    if (_chrome != null) {
+    if (_chrome case final chrome?) {
       pager = GestureDetector(
         behavior: .translucent,
-        onTap: _onChromeToggleRequested,
+        onTap: chrome.toggle,
         child: pager,
       );
     }

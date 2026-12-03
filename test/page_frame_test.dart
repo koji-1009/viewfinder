@@ -771,7 +771,12 @@ void main() {
               itemCount: 3,
               controller: controller,
               dismiss: ViewfinderDismiss(
-                onDismiss: () => dismissed++,
+                onDismiss: () {},
+                // Declines, so the gallery stays for the swipe below.
+                confirmDismiss: () async {
+                  dismissed++;
+                  return false;
+                },
                 threshold: 0.1,
               ),
               itemBuilder: (_, i) => ViewfinderItem.child(

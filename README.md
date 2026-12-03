@@ -158,10 +158,24 @@ Knobs on `Viewfinder` that control how pages flow.
 
 `ViewfinderDismiss(onDismiss: …)`. Auto-disabled while zoomed. Background fades with drag.
 
+As with Flutter's `Dismissible`, `onDismiss` removes the gallery (pops the route): the gallery stays dragged out to feed the exit visuals. To decide first — ask with a dialog, or stay on a route that cannot pop — return the answer from `confirmDismiss`; on `false` the gallery springs back.
+
+```dart
+ViewfinderDismiss(
+  onDismiss: () => Navigator.pop(context),
+  // `true` from the dialog leaves; `false` or a dismissed dialog stays.
+  confirmDismiss: () => showDialog<bool>(
+    context: context,
+    builder: (_) => const LeaveDialog(),
+  ),
+)
+```
+
 > Drag-to-dismiss reads vertical drags, so pairing it with `pagerAxis: Axis.vertical` would put both into the same gesture arena. The combination is rejected at construction time (debug assert). Pick one — horizontal pager + dismiss, or vertical pager without dismiss.
 
 | Knob                 | Default      | What it does                                                                                                                        |
 | -------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `confirmDismiss`     | —            | Decides each dismissal (drag, Escape, `dismissOnOverscroll`): `onDismiss` runs on `true`; on `false` / `null` the gallery stays.     |
 | `direction`          | `.vertical`  | `.vertical` accepts both, or restrict to `.up` / `.down`.                                                                           |
 | `threshold`          | `0.25`       | Fraction of viewport height past which release triggers dismissal.                                                                  |
 | `slideType`          | `.wholePage` | `wholePage` slides thumbnails too; `onlyImage` keeps thumbnails / indicator / overlays anchored.                                    |

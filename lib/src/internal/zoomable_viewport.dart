@@ -2,18 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/pager_scope.dart';
+import 'package:viewfinder/src/internal/viewport_controller.dart';
 import 'package:viewfinder/src/pan_gate.dart';
 
-/// Callback fired when panning hits a boundary.
-///
-/// [axis] is the axis along which the pan was clamped. [sign] is +1 when
-/// the pan would have moved content in the positive direction (i.e., the
-/// user is pulling content past the right / bottom edge) and -1 for the
-/// opposite.
-typedef ZoomableEdgeCallback = void Function(Axis axis, int sign);
+export 'package:viewfinder/src/internal/viewport_controller.dart';
 
 /// Default friction coefficient for post-release fling.
 ///
@@ -64,6 +60,10 @@ enum _ScrollZoomPolicy {
 ///   [DoubleTapDragRecognizer].
 /// - Rotated-bbox-aware translation clamping.
 /// - Post-release fling driven by Flutter's [FrictionSimulation].
+///
+/// The [transformationController] holds the transform, the laid-out
+/// viewport size and the running animation; this widget drives it from
+/// gestures and paints its transform.
 class ZoomableViewport extends StatefulWidget {
   const ZoomableViewport({
     super.key,
@@ -74,8 +74,6 @@ class ZoomableViewport extends StatefulWidget {
     this.panEnabled = true,
     this.scaleEnabled = true,
     this.rotateEnabled = false,
-    this.clipBehavior = .none,
-    this.onEdgeHit,
     this.panGate,
     this.doubleTapDragZoom = true,
     this.interactionEndFrictionCoefficient = kViewfinderDefaultFlingDrag,
@@ -86,16 +84,12 @@ class ZoomableViewport extends StatefulWidget {
   }) : assert(interactionEndFrictionCoefficient > 0);
 
   final Widget child;
-  final TransformationController transformationController;
+  final ViewportController transformationController;
   final double minScale;
   final double maxScale;
   final bool panEnabled;
   final bool scaleEnabled;
   final bool rotateEnabled;
-  final Clip clipBehavior;
-
-  /// Fired on each frame where a pan hits a boundary.
-  final ZoomableEdgeCallback? onEdgeHit;
 
   /// Consulted once a single-pointer pan's dominant direction is
   /// known. `null` behaves as [ViewfinderPanVerdict.compete].
@@ -152,22 +146,9 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   Offset _dtdFocal = Offset.zero;
   Offset _dtdStartDragPoint = Offset.zero;
 
-  // Viewport size captured by LayoutBuilder.
-  Size _viewport = Size.zero;
+  ViewportController get _controller => widget.transformationController;
 
-  // Fling.
-  late final AnimationController _flingController;
-  FlingRunner? _runner;
-
-  // Rubber-band snap-back.
-  late final AnimationController _snapBackController;
-  Matrix4Tween? _snapBackTween;
-
-  // Guards the transformation-controller listener: `true` while this
-  // state itself is writing, so only external writes (the enclosing
-  // viewer's reset / jumpToTransform / double-tap animation) stop the
-  // fling and snap-back.
-  bool _selfWrite = false;
+  Size get _viewport => _controller.viewportSize;
 
   // From the enclosing gallery page's PagerScope, if any.
   Axis? _pagerAxis;
@@ -181,13 +162,7 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   @override
   void initState() {
     super.initState();
-    _flingController = AnimationController.unbounded(vsync: this)
-      ..addListener(_onFlingTick);
-    _snapBackController = AnimationController(
-      vsync: this,
-      duration: const .new(milliseconds: 220),
-    )..addListener(_onSnapBackTick);
-    widget.transformationController.addListener(_onTransformChanged);
+    _controller.attach(this);
   }
 
   @override
@@ -202,84 +177,17 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   void didUpdateWidget(covariant ZoomableViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.transformationController != widget.transformationController) {
-      oldWidget.transformationController.removeListener(_onTransformChanged);
-      widget.transformationController.addListener(_onTransformChanged);
-      _stopFling();
-      _stopSnapBack();
+      oldWidget.transformationController.detach();
+      _controller.attach(this);
+      _inGesture = false;
+      _dtdStartMatrix = null;
     }
   }
 
   @override
   void dispose() {
-    widget.transformationController.removeListener(_onTransformChanged);
-    _flingController.dispose();
-    _snapBackController.dispose();
+    _controller.detach();
     super.dispose();
-  }
-
-  /// Writes [m] to the transformation controller, marked as our own so
-  /// [_onTransformChanged] can tell it apart from external writes.
-  void _setTransform(Matrix4 m) {
-    _selfWrite = true;
-    try {
-      widget.transformationController.value = m;
-    } finally {
-      _selfWrite = false;
-    }
-  }
-
-  /// An external write (e.g. the viewer's programmatic `reset()` /
-  /// `jumpToInitial()` while a fling is still running) takes over the
-  /// transform. Stop the fling / snap-back so the two don't fight over
-  /// the controller on every subsequent frame.
-  void _onTransformChanged() {
-    if (_selfWrite) return;
-    _stopFling();
-    _stopSnapBack();
-  }
-
-  void _onFlingTick() {
-    final runner = _runner;
-    if (runner == null) return;
-    final t = _flingController.value;
-    // Allow elastic over-pan during fling: when the fling simulation
-    // carries the matrix past an edge, the displayed translation
-    // approaches the viewport-dim asymptote with the rubber-band
-    // function rather than snapping flat against the edge. The
-    // simulation's raw position keeps decelerating; once it's done,
-    // [_snapBackIfOverPan] springs whatever over-pan remains back to
-    // the strict-clamp position.
-    final m = _clampMatrix(runner.matrixAt(t), elastic: widget.rubberBandPan);
-    _setTransform(m);
-    if (runner.isDoneAt(t)) {
-      _flingController.stop();
-      _runner = null;
-      _snapBackIfOverPan();
-    }
-  }
-
-  void _stopFling() {
-    if (_flingController.isAnimating) {
-      _flingController.stop();
-    }
-    _runner = null;
-  }
-
-  void _onSnapBackTick() {
-    final tween = _snapBackTween;
-    if (tween == null) return;
-    final t = Curves.easeOutCubic.transform(_snapBackController.value);
-    _setTransform(tween.transform(t));
-    if (_snapBackController.isCompleted) {
-      _snapBackTween = null;
-    }
-  }
-
-  void _stopSnapBack() {
-    if (_snapBackController.isAnimating) {
-      _snapBackController.stop();
-    }
-    _snapBackTween = null;
   }
 
   /// Whether the platform asks for reduced motion; decorative
@@ -290,7 +198,7 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   /// If the current matrix sits in rubber-band over-pan territory,
   /// animate it back to the strict-clamp position.
   void _snapBackIfOverPan() {
-    final current = widget.transformationController.value;
+    final current = _controller.value;
     final clamped = _clampMatrix(current);
     final dx = (clamped.storage[12] - current.storage[12]).abs();
     final dy = (clamped.storage[13] - current.storage[13]).abs();
@@ -300,21 +208,20 @@ class _ZoomableViewportState extends State<ZoomableViewport>
       // Reduced motion jumps by request; a degenerate matrix (possible
       // via jumpToTransform) jumps by necessity — Matrix4Tween
       // decomposes its endpoints, and a singular one decomposes to NaN.
-      _setTransform(clamped);
+      _controller.jumpTo(clamped);
       return;
     }
-    _snapBackTween = Matrix4Tween(begin: current.clone(), end: clamped);
-    _snapBackController
-      ..reset()
-      ..forward();
+    _controller.animateWith(
+      Matrix4Tween(begin: current.clone(), end: clamped),
+      duration: const .new(milliseconds: 220),
+    );
   }
 
   // ---------------- pinch / pan / rotate ---------------- //
 
   void _onScaleStart(ScaleStartDetails d) {
-    _stopFling();
-    _stopSnapBack();
-    _startMatrix = widget.transformationController.value.clone();
+    _controller.beginInteraction();
+    _startMatrix = _controller.value.clone();
     _startFocalViewport = d.localFocalPoint;
     _lastGestureFocal = d.localFocalPoint;
     _inGesture = true;
@@ -361,17 +268,16 @@ class _ZoomableViewportState extends State<ZoomableViewport>
     final target = (scale * startScale).clamp(widget.minScale, widget.maxScale);
     final next = buildDelta(target / startScale).multiplied(_startMatrix);
 
-    _setTransform(
-      _clampMatrix(next, reportEdge: true, elastic: widget.rubberBandPan),
-    );
+    _controller.value = _clampMatrix(next, elastic: widget.rubberBandPan);
   }
 
   void _onScaleEnd(ScaleEndDetails d) {
     _inGesture = false;
+    _controller.endInteraction();
     widget.onScaleEnd?.call(d);
     final v = d.velocity.pixelsPerSecond;
     final scaleV = d.scaleVelocity;
-    final m = widget.transformationController.value;
+    final m = _controller.value;
     final currentScale = xyScale(m);
 
     // Pan fling only meaningful when the content actually overflows the
@@ -419,10 +325,21 @@ class _ZoomableViewportState extends State<ZoomableViewport>
       minScale: widget.minScale,
       maxScale: widget.maxScale,
     );
-    _runner = runner;
-    _flingController
-      ..stop()
-      ..animateWith(FlingTimeDriver(runner.simX, runner.simY, runner.simScale));
+    // Allow elastic over-pan during the fling: past an edge the
+    // displayed translation approaches the viewport-dim asymptote with
+    // the rubber-band function rather than snapping flat against the
+    // edge. Once the simulation is done, whatever over-pan remains
+    // springs back to the strict-clamp position; a fling that is
+    // stopped does not.
+    _controller
+        .animateSimulation(
+          runner,
+          (t) =>
+              _clampMatrix(runner.matrixAt(t), elastic: widget.rubberBandPan),
+        )
+        .then((_) {
+          if (mounted) _snapBackIfOverPan();
+        });
   }
 
   /// Matrix for zooming [start] by [factor] around [focal], with the
@@ -451,9 +368,8 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   // ---------------- double-tap-drag ---------------- //
 
   void _onDoubleTapDragStart(Offset localPosition) {
-    _stopFling();
-    _stopSnapBack();
-    _dtdStartMatrix = widget.transformationController.value.clone();
+    _controller.beginInteraction();
+    _dtdStartMatrix = _controller.value.clone();
     _dtdFocal = localPosition;
     _dtdStartDragPoint = localPosition;
   }
@@ -465,11 +381,12 @@ class _ZoomableViewportState extends State<ZoomableViewport>
     // Up = zoom in, down = zoom out (iOS Photos convention).
     final factor = math.pow(2.0, -dy / _kDoubleTapDragPixelsPerUnit).toDouble();
     final next = _focalZoom(start: start, focal: _dtdFocal, factor: factor);
-    if (next != null) _setTransform(next);
+    if (next != null) _controller.value = next;
   }
 
   void _onDoubleTapDragEnd() {
     _dtdStartMatrix = null;
+    _controller.endInteraction();
   }
 
   // ---------------- mouse wheel ---------------- //
@@ -505,114 +422,20 @@ class _ZoomableViewportState extends State<ZoomableViewport>
         return;
     }
 
-    _stopFling();
-    _stopSnapBack();
+    _controller.stop();
     final next = _focalZoom(
-      start: widget.transformationController.value,
+      start: _controller.value,
       focal: event.localPosition,
       factor: factor,
     );
     if (next == null) return;
-    _setTransform(next);
+    _controller.value = next;
     // Consume so scrollables above us don't also handle it.
     GestureBinding.instance.pointerSignalResolver.register(event, (event) {});
   }
 
-  // ---------------- clamping ---------------- //
-
-  /// Standard iOS rubber-band coefficient: at the edge, the user moves
-  /// the content by ~`c × delta` for small `delta`, with diminishing
-  /// returns as `delta → ∞`.
-  static const double _kRubberBandCoefficient = 0.55;
-
-  /// Maps a raw over-pan distance to the elastic displacement actually
-  /// shown on screen. The asymptote is the viewport dimension, so the
-  /// content can never be pulled fully off-screen.
-  static double _rubberBand(double rawOverPan, double viewportDim) {
-    if (rawOverPan <= 0 || viewportDim <= 0) return 0;
-    return (1 - 1 / (rawOverPan * _kRubberBandCoefficient / viewportDim + 1)) *
-        viewportDim;
-  }
-
-  /// Translation delta that keeps one axis of the content's bbox
-  /// (`min..max`) inside a viewport of [viewportDim]: content smaller
-  /// than the viewport is centered; otherwise an off-edge bound is
-  /// nudged back — elastically when [elastic] — and the hit edge is
-  /// reported when [reportEdge].
-  double _clampAxisDelta({
-    required double min,
-    required double max,
-    required double viewportDim,
-    required Axis axis,
-    required bool reportEdge,
-    required bool elastic,
-  }) {
-    final extent = max - min;
-    if (extent <= viewportDim) {
-      // Content smaller than viewport on this axis → center it.
-      final toCenter = (viewportDim - extent) / 2 - min;
-      if (!elastic) return toCenter;
-      // Elastic: rubber-band around the centered position. Hard-
-      // centering here while the overflow branch below gives
-      // elastically would make the displayed position discontinuous at
-      // extent == viewportDim — a two-finger drag at the initial scale
-      // jitters d.scale across 1.0, so the content would flicker
-      // between centered and dragged on alternating frames.
-      return toCenter -
-          toCenter.sign * _rubberBand(toCenter.abs(), viewportDim);
-    }
-    // Allow the bbox to span the full viewport; nudge back when
-    // off-edge.
-    if (min > 0) {
-      // Content's low edge pulled past the viewport's low edge.
-      if (reportEdge) widget.onEdgeHit?.call(axis, -1);
-      return elastic ? -min + _rubberBand(min, viewportDim) : -min;
-    }
-    if (max < viewportDim) {
-      // Content's high edge pulled past the viewport's high edge.
-      final overshoot = viewportDim - max;
-      if (reportEdge) widget.onEdgeHit?.call(axis, 1);
-      return elastic
-          ? overshoot - _rubberBand(overshoot, viewportDim)
-          : overshoot;
-    }
-    return 0;
-  }
-
-  Matrix4 _clampMatrix(
-    Matrix4 m, {
-    bool reportEdge = false,
-    bool elastic = false,
-  }) {
-    if (_viewport.isEmpty) return m;
-
-    // Axis-aligned bounding box of the transformed content (which is
-    // originally a 0..viewport.width × 0..viewport.height rect). Correct
-    // under rotation because all four projected corners drive it.
-    final bbox = contentBbox(m, _viewport);
-    final dx = _clampAxisDelta(
-      min: bbox.minX,
-      max: bbox.maxX,
-      viewportDim: _viewport.width,
-      axis: .horizontal,
-      reportEdge: reportEdge,
-      elastic: elastic,
-    );
-    final dy = _clampAxisDelta(
-      min: bbox.minY,
-      max: bbox.maxY,
-      viewportDim: _viewport.height,
-      axis: .vertical,
-      reportEdge: reportEdge,
-      elastic: elastic,
-    );
-
-    if (dx == 0 && dy == 0) return m;
-    final out = m.clone();
-    out.storage[12] += dx;
-    out.storage[13] += dy;
-    return out;
-  }
+  Matrix4 _clampMatrix(Matrix4 m, {bool elastic = false}) =>
+      clampToViewport(m, _viewport, elastic: elastic);
 
   // ---------------- gestures plumbing ---------------- //
 
@@ -660,60 +483,79 @@ class _ZoomableViewportState extends State<ZoomableViewport>
     };
   }
 
-  /// Re-clamps the current transform after the viewport changed size
-  /// (device rotation, window resize, split-screen). Without this the
-  /// matrix that was clamped against the old viewport stays verbatim —
-  /// leaving the content mis-positioned (gap at an edge, off-center)
-  /// until the next gesture happens to run the clamp.
-  void _reclampAfterResize() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      // Live gestures and animations clamp on every tick against the
-      // fresh viewport already; rewriting under them would fight.
-      if (_inGesture ||
-          _flingController.isAnimating ||
-          _snapBackController.isAnimating) {
-        return;
-      }
-      final current = widget.transformationController.value;
-      final clamped = _clampMatrix(current);
-      if (!identical(clamped, current) && clamped != current) {
-        _setTransform(clamped);
-      }
-    });
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerSignal: widget.scaleEnabled ? _onPointerSignal : null,
+      child: RawGestureDetector(
+        gestures: _buildGestures(),
+        behavior: .opaque,
+        child: _ViewportTransform(controller: _controller, child: widget.child),
+      ),
+    );
+  }
+}
+
+/// Fills the incoming constraints, applies that size to [controller]
+/// during layout, and paints and hit-tests [child] through the
+/// controller's transform — read at paint time, so a correction the
+/// controller made during this layout shows in this frame.
+class _ViewportTransform extends SingleChildRenderObjectWidget {
+  const _ViewportTransform({required this.controller, super.child});
+
+  final ViewportController controller;
+
+  @override
+  _RenderViewportTransform createRenderObject(BuildContext context) =>
+      _RenderViewportTransform(controller);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderViewportTransform renderObject,
+  ) {
+    renderObject.controller = controller;
+  }
+}
+
+class _RenderViewportTransform extends RenderTransform {
+  _RenderViewportTransform(this._controller)
+    : super(transform: _controller.value);
+
+  ViewportController _controller;
+  set controller(ViewportController value) {
+    if (identical(value, _controller)) return;
+    if (attached) _controller.removeListener(_syncTransform);
+    _controller = value;
+    if (attached) _controller.addListener(_syncTransform);
+    markNeedsLayout();
+  }
+
+  void _syncTransform() => transform = _controller.value;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _controller.addListener(_syncTransform);
   }
 
   @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = Size(constraints.maxWidth, constraints.maxHeight);
-        if (size != _viewport) {
-          final isResize = !_viewport.isEmpty;
-          _viewport = size;
-          if (isResize) _reclampAfterResize();
-        }
-        return ClipRect(
-          clipBehavior: widget.clipBehavior,
-          child: Listener(
-            onPointerSignal: widget.scaleEnabled ? _onPointerSignal : null,
-            child: RawGestureDetector(
-              gestures: _buildGestures(),
-              behavior: .opaque,
-              child: AnimatedBuilder(
-                animation: widget.transformationController,
-                builder: (_, child) => Transform(
-                  transform: widget.transformationController.value,
-                  alignment: .topLeft,
-                  child: child,
-                ),
-                child: SizedBox.fromSize(size: size, child: widget.child),
-              ),
-            ),
-          ),
-        );
-      },
-    );
+  void detach() {
+    _controller.removeListener(_syncTransform);
+    super.detach();
+  }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    child?.layout(BoxConstraints.tight(size));
+    _controller.applyViewportSize(size);
+    _syncTransform();
   }
 }
 
@@ -730,17 +572,7 @@ class _ZoomableViewportState extends State<ZoomableViewport>
 class _ArenaAwareScaleRecognizer extends ScaleGestureRecognizer {
   // trackpadScrollCausesScale is set by the owning state, mirroring
   // its wheel-zoom knob.
-  _ArenaAwareScaleRecognizer({super.debugOwner, required this.verdictAt})
-    : super(
-        supportedDevices: const <PointerDeviceKind>{
-          PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.stylus,
-          PointerDeviceKind.invertedStylus,
-          PointerDeviceKind.trackpad,
-          PointerDeviceKind.unknown,
-        },
-      );
+  _ArenaAwareScaleRecognizer({super.debugOwner, required this.verdictAt});
 
   final ViewfinderPanGate verdictAt;
 
@@ -883,9 +715,6 @@ typedef DoubleTapDragStart = void Function(Offset localPosition);
 typedef DoubleTapDragUpdate = void Function(Offset localPosition);
 typedef DoubleTapDragEnd = void Function();
 
-const _kDoubleTapSlop = 100.0;
-const _kDoubleTapWindow = Duration(milliseconds: 300);
-
 @visibleForTesting
 class DoubleTapDragRecognizer extends OneSequenceGestureRecognizer {
   DoubleTapDragRecognizer({super.debugOwner});
@@ -917,7 +746,7 @@ class DoubleTapDragRecognizer extends OneSequenceGestureRecognizer {
       // system clock skew or fake-async in tests.
       final elapsed = event.timeStamp - _firstTapUpTimestamp!;
       final drift = (event.localPosition - _firstTapPosition!).distance;
-      if (elapsed <= _kDoubleTapWindow && drift <= _kDoubleTapSlop) {
+      if (elapsed <= kDoubleTapTimeout && drift <= kDoubleTapSlop) {
         // Don't accept yet — wait to see if the user starts dragging.
         // If they release without moving, resolve rejected so the
         // surrounding GestureDetector.onDoubleTap can win instead.
@@ -1049,12 +878,14 @@ class DoubleTapDragRecognizer extends OneSequenceGestureRecognizer {
 enum _State { idle, tap1Down, tap1Up, tap2Down, dragging }
 
 // ---------------------------------------------------------------------------
-// Fling: two Flutter FrictionSimulations (X/Y), driven by an unbounded
-// AnimationController through a time-driver Simulation.
+// Fling: Flutter FrictionSimulations for X, Y and scale. The runner is
+// itself the Simulation the controller animates with: its position is
+// the elapsed time, which [FlingRunner.matrixAt] maps to the matrix, and
+// it is done once all three come to rest.
 // ---------------------------------------------------------------------------
 
 @visibleForTesting
-class FlingRunner {
+class FlingRunner extends Simulation {
   FlingRunner({
     required this.startMatrix,
     required Offset position,
@@ -1078,8 +909,15 @@ class FlingRunner {
   final double maxScale;
   final Offset focal;
 
-  bool isDoneAt(double t) =>
-      simX.isDone(t) && simY.isDone(t) && simScale.isDone(t);
+  @override
+  double x(double time) => time;
+
+  @override
+  double dx(double time) => 1.0;
+
+  @override
+  bool isDone(double time) =>
+      simX.isDone(time) && simY.isDone(time) && simScale.isDone(time);
 
   Matrix4 matrixAt(double t) {
     // Scale change since release, applied as a delta around the focal
@@ -1096,19 +934,4 @@ class FlingRunner {
 
     return m;
   }
-}
-
-@visibleForTesting
-class FlingTimeDriver extends Simulation {
-  FlingTimeDriver(this.simX, this.simY, this.simScale);
-  final FrictionSimulation simX;
-  final FrictionSimulation simY;
-  final FrictionSimulation simScale;
-  @override
-  double x(double time) => time;
-  @override
-  double dx(double time) => 1.0;
-  @override
-  bool isDone(double time) =>
-      simX.isDone(time) && simY.isDone(time) && simScale.isDone(time);
 }

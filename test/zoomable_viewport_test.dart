@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
@@ -14,10 +13,47 @@ double _xyScaleOf(Matrix4 m) {
   return math.sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
 }
 
+/// A controller already zoomed to [scale] about the origin.
+ViewportController _zoomed(double scale) =>
+    ViewportController()
+      ..value = (Matrix4.identity()..scaleByDouble(scale, scale, 1, 1));
+
+/// Pans the content of a 400-px viewport by [step], ten times, and
+/// returns the settled transform.
+Future<Matrix4> _panHard(
+  WidgetTester tester,
+  ViewportController controller,
+  Offset step,
+) async {
+  await tester.pumpWidget(
+    TestApp(
+      home: TestScaffold(
+        body: SizedBox(
+          width: 400,
+          height: 400,
+          child: ZoomableViewport(
+            transformationController: controller,
+            child: Container(color: const Color(0xFF2196F3)),
+          ),
+        ),
+      ),
+    ),
+  );
+  final center = tester.getCenter(find.byType(ZoomableViewport));
+  final p = await tester.startGesture(center);
+  for (var i = 0; i < 10; i++) {
+    await p.moveBy(step);
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await p.up();
+  await tester.pumpAndSettle();
+  return controller.value;
+}
+
 void main() {
   group('ZoomableViewport pinch-to-zoom via scale gestures', () {
     testWidgets('two-finger pinch scales around focal point', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -57,9 +93,7 @@ void main() {
 
     testWidgets('release with velocity starts a fling that moves '
         'translation beyond the last drag point', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
-      );
+      final controller = _zoomed(3);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -165,7 +199,7 @@ void main() {
     );
 
     testWidgets('pinch past maxScale clamps the matrix scale', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -209,7 +243,7 @@ void main() {
       // (always 1.0 in our 2D matrices) and so silently failed to
       // enforce the lower scale bound — pinch-shrink could drive
       // the X/Y scale below 1.
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -254,9 +288,7 @@ void main() {
     testWidgets('new gesture mid-fling stops the fling cleanly', (
       tester,
     ) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
-      );
+      final controller = _zoomed(3);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -286,7 +318,7 @@ void main() {
     testWidgets('rotation is ignored when rotateEnabled is false', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -325,7 +357,7 @@ void main() {
     testWidgets('rotation is applied when rotateEnabled is true', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -362,7 +394,7 @@ void main() {
 
   group('ZoomableViewport mouse wheel', () {
     testWidgets('scroll wheel zooms around pointer', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -387,7 +419,7 @@ void main() {
     testWidgets('wheel event is ignored when scaleEnabled is false', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -412,7 +444,7 @@ void main() {
     testWidgets('enableMouseWheelZoom=false leaves wheel alone', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -437,7 +469,7 @@ void main() {
 
     testWidgets('browser pinch (PointerScaleEvent) zooms even with '
         'enableMouseWheelZoom=false', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -461,7 +493,7 @@ void main() {
     testWidgets('trackpad two-finger scroll zooms only while '
         'enableMouseWheelZoom is on', (tester) async {
       Future<double> scaleAfterTrackpadScroll({required bool wheel}) async {
-        final controller = TransformationController();
+        final controller = ViewportController();
         await tester.pumpWidget(
           TestApp(
             home: TestScaffold(
@@ -494,7 +526,7 @@ void main() {
   group('ZoomableViewport double-tap-drag', () {
     testWidgets('double-tap then upward drag zooms in (iOS Photos '
         'convention)', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -529,7 +561,7 @@ void main() {
       // second finger to pinch, DTD should yield so ScaleGestureRecognizer
       // can claim both pointers and produce a proper pinch — not be
       // stuck in single-finger drag.
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -578,7 +610,7 @@ void main() {
       // The critical case: the recognizer must yield arena cleanly so
       // GestureDetector.onDoubleTap wrapping the viewport still fires
       // when the user taps twice without moving.
-      final controller = TransformationController();
+      final controller = ViewportController();
       var doubleTaps = 0;
       await tester.pumpWidget(
         TestApp(
@@ -608,9 +640,7 @@ void main() {
 
   group('ZoomableViewport arena-aware edge yield', () {
     testWidgets('release verdict on a downward drag yields it', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
+      final controller = _zoomed(2);
       final saw = <AxisDirection>[];
       await tester.pumpWidget(
         TestApp(
@@ -636,9 +666,7 @@ void main() {
     });
 
     testWidgets('compete verdict pans the image (baseline)', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
+      final controller = _zoomed(2);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -670,9 +698,7 @@ void main() {
     testWidgets('an upward drag consults the gate with AxisDirection.up', (
       tester,
     ) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
+      final controller = _zoomed(2);
       final saw = <AxisDirection>[];
       await tester.pumpWidget(
         TestApp(
@@ -702,9 +728,7 @@ void main() {
         'image does not pan, leaving the pointer for an ancestor', (
       tester,
     ) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
+      final controller = _zoomed(2);
       final saw = <AxisDirection>[];
       await tester.pumpWidget(
         TestApp(
@@ -735,7 +759,7 @@ void main() {
 
     testWidgets('DTD: a tap beyond the double-tap window does not trigger '
         'double-tap-drag zoom', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -773,9 +797,7 @@ void main() {
 
     testWidgets('DTD: tap1 drift beyond touchSlop rejects so scale '
         'recognizer can claim the pan', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
+      final controller = _zoomed(2);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -805,7 +827,7 @@ void main() {
 
     testWidgets('DTD: additional move events after drag starts call '
         'onDragUpdate repeatedly', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -836,7 +858,7 @@ void main() {
     testWidgets('DTD: PointerCancel during continuous-zoom drag resets', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -865,7 +887,7 @@ void main() {
     testWidgets('PointerCancel during pinch resets recognizer state', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -888,148 +910,40 @@ void main() {
   });
 
   group('ZoomableViewport boundary clamp', () {
-    testWidgets('aggressive pan upward clamps to bottom edge and '
-        'fires onEdgeHit(Axis.vertical, +1)', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
-      final edgeHits = <(Axis, int)>[];
-      await tester.pumpWidget(
-        TestApp(
-          home: TestScaffold(
-            body: SizedBox(
-              width: 400,
-              height: 400,
-              child: ZoomableViewport(
-                transformationController: controller,
-                onEdgeHit: (axis, sign) => edgeHits.add((axis, sign)),
-                child: Container(color: const Color(0xFF2196F3)),
-              ),
-            ),
-          ),
-        ),
-      );
-      final center = tester.getCenter(find.byType(ZoomableViewport));
-      final p = await tester.startGesture(center);
-      for (var i = 0; i < 10; i++) {
-        await p.moveBy(const Offset(0, -100));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await p.up();
-      await tester.pumpAndSettle();
-      expect(edgeHits.any((e) => e == (Axis.vertical, 1)), isTrue);
+    // A 2× content spans 800 px of the 400-px viewport, so each pan
+    // settles with one edge flush against the viewport's.
+    testWidgets('aggressive pan upward settles at the bottom edge', (
+      tester,
+    ) async {
+      final m = await _panHard(tester, _zoomed(2), const Offset(0, -100));
+      expect(m.storage[13], closeTo(-400, 0.5));
     });
 
-    testWidgets('aggressive pan left clamps and fires onEdgeHit'
-        '(Axis.horizontal, +1)', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
-      final edgeHits = <(Axis, int)>[];
-      await tester.pumpWidget(
-        TestApp(
-          home: TestScaffold(
-            body: SizedBox(
-              width: 400,
-              height: 400,
-              child: ZoomableViewport(
-                transformationController: controller,
-                onEdgeHit: (axis, sign) => edgeHits.add((axis, sign)),
-                child: Container(color: const Color(0xFF2196F3)),
-              ),
-            ),
-          ),
-        ),
-      );
-      final center = tester.getCenter(find.byType(ZoomableViewport));
-      final p = await tester.startGesture(center);
-      for (var i = 0; i < 10; i++) {
-        await p.moveBy(const Offset(-100, 0));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await p.up();
-      await tester.pumpAndSettle();
-      expect(edgeHits.any((e) => e == (Axis.horizontal, 1)), isTrue);
+    testWidgets('aggressive pan left settles at the right edge', (
+      tester,
+    ) async {
+      final m = await _panHard(tester, _zoomed(2), const Offset(-100, 0));
+      expect(m.storage[12], closeTo(-400, 0.5));
     });
 
-    testWidgets('vertical pan of a zoomed image clamps to edge and '
-        'fires onEdgeHit(Axis.vertical, …)', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
-      final verticalEdgeHits = <int>[];
-      await tester.pumpWidget(
-        TestApp(
-          home: TestScaffold(
-            body: SizedBox(
-              width: 400,
-              height: 400,
-              child: ZoomableViewport(
-                transformationController: controller,
-                onEdgeHit: (axis, sign) {
-                  if (axis == Axis.vertical) verticalEdgeHits.add(sign);
-                },
-                child: Container(color: const Color(0xFF4CAF50)),
-              ),
-            ),
-          ),
-        ),
-      );
-      final center = tester.getCenter(find.byType(ZoomableViewport));
-      final p = await tester.startGesture(center);
-      for (var i = 0; i < 10; i++) {
-        await p.moveBy(const Offset(0, 100));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await p.up();
-      await tester.pumpAndSettle();
-      // Downward drag exhausts the bottom edge → sign −1.
-      expect(verticalEdgeHits, contains(-1));
+    testWidgets('aggressive pan downward settles at the top edge', (
+      tester,
+    ) async {
+      final m = await _panHard(tester, _zoomed(2), const Offset(0, 100));
+      expect(m.storage[13], closeTo(0, 0.5));
     });
 
-    testWidgets('aggressive pan right of a zoomed image clamps to edge '
-        'and fires onEdgeHit(Axis.horizontal, -1)', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
-      final edgeHits = <(Axis, int)>[];
-      await tester.pumpWidget(
-        TestApp(
-          home: TestScaffold(
-            body: SizedBox(
-              width: 400,
-              height: 400,
-              child: ZoomableViewport(
-                transformationController: controller,
-                onEdgeHit: (axis, sign) => edgeHits.add((axis, sign)),
-                child: Container(color: const Color(0xFF2196F3)),
-              ),
-            ),
-          ),
-        ),
-      );
-      final center = tester.getCenter(find.byType(ZoomableViewport));
-      final p = await tester.startGesture(center);
-      // Drag content to the right aggressively.
-      for (var i = 0; i < 10; i++) {
-        await p.moveBy(const Offset(100, 0));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await p.up();
-      await tester.pumpAndSettle();
-      expect(
-        edgeHits,
-        contains((Axis.horizontal, -1)),
-        reason: 'rightward drag should clamp the left edge → sign −1',
-      );
+    testWidgets('aggressive pan right settles at the left edge', (
+      tester,
+    ) async {
+      final m = await _panHard(tester, _zoomed(2), const Offset(100, 0));
+      expect(m.storage[12], closeTo(0, 0.5));
     });
 
     testWidgets('zoomed content cannot be panned past left edge', (
       tester,
     ) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(2, 2, 1, 1),
-      );
+      final controller = _zoomed(2);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -1062,34 +976,39 @@ void main() {
     });
   });
 
-  group('FlingTimeDriver', () {
-    // A simulation at rest (zero velocity, zero position) is immediately done;
-    // a simulation with high velocity and low drag is not.
-    FrictionSimulation atRest() => FrictionSimulation(0.1, 0, 0);
-    FrictionSimulation moving() => FrictionSimulation(0.001, 0, 1000);
+  group('FlingRunner as a Simulation', () {
+    // Zero velocity is immediately done; 1000 px/s (or factor/s) is not.
+    FlingRunner runner({
+      Offset velocity = Offset.zero,
+      double scaleVelocity = 0,
+    }) => FlingRunner(
+      startMatrix: Matrix4.identity(),
+      position: Offset.zero,
+      velocity: velocity,
+      drag: kViewfinderDefaultFlingDrag,
+      startScale: 1,
+      scaleVelocity: scaleVelocity,
+      focal: Offset.zero,
+      minScale: 0.01,
+      maxScale: 1000,
+    );
 
-    test('x(time) returns the time argument unchanged', () {
-      final d = FlingTimeDriver(atRest(), atRest(), atRest());
-      expect(d.x(0), 0);
-      expect(d.x(0.5), 0.5);
-      expect(d.x(1.7), 1.7);
-    });
-
-    test('dx(time) is constant 1.0', () {
-      final d = FlingTimeDriver(atRest(), atRest(), atRest());
-      expect(d.dx(0), 1.0);
-      expect(d.dx(100), 1.0);
+    test('x(time) is the elapsed time, and dx(time) is 1', () {
+      final r = runner();
+      expect(r.x(0), 0);
+      expect(r.x(0.5), 0.5);
+      expect(r.x(1.7), 1.7);
+      expect(r.dx(0), 1.0);
+      expect(r.dx(100), 1.0);
     });
 
     test('isDone is true only when all three sub-simulations are done', () {
-      // All three at rest -> done.
-      expect(FlingTimeDriver(atRest(), atRest(), atRest()).isDone(0), isTrue);
-      // Any single sub-simulation still moving -> not done. Verifies the
-      // AND combination (an OR-typo would pass the all-rest case but
-      // fail these).
-      expect(FlingTimeDriver(moving(), atRest(), atRest()).isDone(0), isFalse);
-      expect(FlingTimeDriver(atRest(), moving(), atRest()).isDone(0), isFalse);
-      expect(FlingTimeDriver(atRest(), atRest(), moving()).isDone(0), isFalse);
+      expect(runner().isDone(0), isTrue);
+      // Any single sub-simulation still moving keeps it running: an
+      // OR-typo would pass the all-rest case but fail these.
+      expect(runner(velocity: const Offset(1000, 0)).isDone(0), isFalse);
+      expect(runner(velocity: const Offset(0, 1000)).isDone(0), isFalse);
+      expect(runner(scaleVelocity: 1000).isDone(0), isFalse);
     });
   });
 
@@ -1221,10 +1140,10 @@ void main() {
   });
 
   group('ZoomableViewport external transform writes', () {
-    testWidgets('a programmatic write during a fling stops the fling', (
+    testWidgets('a programmatic jump during a fling stops the fling', (
       tester,
     ) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -1268,7 +1187,7 @@ void main() {
 
       // External takeover mid-fling: e.g. the viewer's `jumpToInitial`
       // on a page change or an Esc reset.
-      controller.value = Matrix4.identity();
+      controller.jumpTo(Matrix4.identity());
       await tester.pump(const Duration(milliseconds: 32));
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -1280,7 +1199,7 @@ void main() {
 
     testWidgets('viewport resize re-clamps a zoomed, edge-anchored '
         'transform', (tester) async {
-      final controller = TransformationController();
+      final controller = ViewportController();
       final box = ValueNotifier<Size>(const Size(400, 400));
       addTearDown(box.dispose);
       await tester.pumpWidget(
@@ -1318,9 +1237,8 @@ void main() {
       // right (content 0..600-100 → 500... gap); the resize re-clamp
       // must nudge it back so the content still covers the viewport.
       box.value = const Size(300, 300);
+      // The re-clamp lands in the layout of this very frame.
       await tester.pump();
-      await tester.pump(); // post-frame re-clamp lands here
-      await tester.pumpAndSettle();
 
       // Content (now 600×600 logical) must fully cover the 300-px
       // viewport: left edge at or beyond 0, right edge at or beyond
@@ -1337,9 +1255,7 @@ void main() {
   group('ZoomableViewport claim verdict', () {
     testWidgets('claim verdict wins the arena at hit-slop, panning '
         'before the scale recognizer\'s own pan-slop', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
-      );
+      final controller = _zoomed(3);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -1367,9 +1283,7 @@ void main() {
 
     testWidgets('without a gate the same 24-px drag is not yet '
         'accepted (baseline)', (tester) async {
-      final controller = TransformationController(
-        Matrix4.identity()..scaleByDouble(3, 3, 1, 1),
-      );
+      final controller = _zoomed(3);
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(
@@ -1401,7 +1315,7 @@ void main() {
       // hard-center while the overflow branch rubber-banded. Real
       // fingers jitter d.scale across 1.0, so a two-finger drag
       // flickered between centered and dragged on alternating frames.
-      final controller = TransformationController();
+      final controller = ViewportController();
       await tester.pumpWidget(
         TestApp(
           home: TestScaffold(

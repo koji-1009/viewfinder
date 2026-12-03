@@ -11,6 +11,14 @@
 * `ViewfinderItem.pageFrameBuilder` wraps a page's viewer in widgets that slide with the page but do not zoom or pan with the photo — a content-warning barrier, a caption, a badge. Adding, removing or reshaping the frame keeps the viewer's zoom and loaded image. Forwarded by `Viewfinder.images` (with the page index) and `Viewfinder.single`.
 * `Viewfinder.pageOf(context)` / `Viewfinder.maybePageOf(context)` — the state of the page around a frame or a `.child` page's content (`ViewfinderPageData`: its index, whether it is the current page, its `ViewfinderImageController`), so a frame can reset its own page's zoom.
 * `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` — the default thumbnail tile's frame (opacity, selection border, clip) and image, as public widgets, so a `ViewfinderThumbnails.custom` builder can keep the default look around other content.
+* `ViewfinderDismiss.confirmDismiss` decides whether a dismissal goes through, as `Dismissible.confirmDismiss` does: `onDismiss` runs when it completes with `true`; on `false` or `null` a dragged gallery springs back. It decides drag, Escape and `dismissOnOverscroll` dismissals alike.
+
+### Behaviour changes
+
+* A drag dismissal whose `onDismiss` keeps the gallery on screen now leaves it dragged out, as `Dismissible` leaves its child until `onDismissed` removes it. The gallery used to guess after the frame whether the callback had navigated and spring back if not. To keep the gallery — a confirmation dialog, a route that cannot pop — use `confirmDismiss`.
+* `ViewfinderImageController` scale and rotation commands issued before the viewer's first layout apply at that layout, without animation, as `PageController.jumpToPage` does before the first layout. They used to run, animated, one frame later.
+* The commands of a disposed `ViewfinderImageController` or `ViewfinderChromeController` now fail a debug assertion, as a disposed `ChangeNotifier` does, instead of doing nothing.
+* `ViewfinderImage.onScaleChanged` for the re-centring at a new viewport size (the first layout, a rotation) fires after the frame instead of during layout.
 
 ### Bug fixes
 
