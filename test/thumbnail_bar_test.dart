@@ -423,6 +423,18 @@ void main() {
     );
   });
 
+  test('ViewfinderThumbnails geometry follows the shorthand position, '
+      'crossExtentAt any position', () {
+    const config = ViewfinderThumbnails(
+      position: ViewfinderThumbnailPosition.left,
+      padding: EdgeInsets.fromLTRB(1, 2, 3, 4),
+    );
+    expect(config.isHorizontal, isFalse);
+    expect(config.crossExtent, 56 + 1 + 3);
+    expect(config.crossExtentAt(ViewfinderThumbnailPosition.top), 56 + 2 + 4);
+    expect(const ViewfinderThumbnails().isHorizontal, isTrue);
+  });
+
   // -------------------------------------------------------------------
   // The scrub API
   // -------------------------------------------------------------------
@@ -438,24 +450,29 @@ void main() {
       int itemCount = 10,
       ViewfinderChromeController? chrome,
       Widget Function(ViewfinderGalleryHandle gallery)? bar,
+      Key? key,
+      Widget Function(Widget gallery)? wrap,
     }) => _app(
-      Viewfinder(
-        itemCount: itemCount,
-        controller: controller,
-        loop: loop,
-        chromeController: chrome,
-        // Only the current page is built, so every other resolve in
-        // the log is a precache.
-        allowImplicitScrolling: false,
-        onPageChanged: changes.add,
-        thumbnailBar: ViewfinderBar(
-          builder: (context, g) {
-            handle = g;
-            return bar?.call(g) ?? const SizedBox(height: 40);
-          },
+      (wrap ?? (g) => g)(
+        Viewfinder(
+          key: key,
+          itemCount: itemCount,
+          controller: controller,
+          loop: loop,
+          chromeController: chrome,
+          // Only the current page is built, so every other resolve in
+          // the log is a precache.
+          allowImplicitScrolling: false,
+          onPageChanged: changes.add,
+          thumbnailBar: ViewfinderBar(
+            builder: (context, g) {
+              handle = g;
+              return bar?.call(g) ?? const SizedBox(height: 40);
+            },
+          ),
+          itemBuilder: (context, i) =>
+              ViewfinderItem(image: _RecordingImage(i, resolved)),
         ),
-        itemBuilder: (context, i) =>
-            ViewfinderItem(image: _RecordingImage(i, resolved)),
       ),
     );
 
@@ -477,6 +494,25 @@ void main() {
         tester.getCenter(find.byKey(ViewfinderKeys.page(4))).dx,
         closeTo(400, 0.1),
       );
+    });
+
+    testWidgets('a gallery moved to a new parent (GlobalKey) still takes '
+        'scrubs', (tester) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(gallery(key: key));
+      // A different parent widget type: the framework deactivates the
+      // gallery's element and reactivates it under the new parent.
+      await tester.pumpWidget(
+        gallery(
+          key: key,
+          wrap: (g) => ColoredBox(color: const Color(0x00000000), child: g),
+        ),
+      );
+      handle.scrubTo(4);
+      await tester.pump();
+      expect(controller.currentIndex, 4);
+      handle.endScrub();
+      await tester.pump();
     });
 
     testWidgets('precache and the announcement wait for endScrub', (
@@ -664,19 +700,26 @@ void main() {
         safeArea: false,
       ),
       int itemCount = 20,
-    }) => _app(
-      Directionality(
-        textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
-        child: Viewfinder(
-          itemCount: itemCount,
-          controller: controller,
-          reverse: reverse,
-          onPageChanged: changes.add,
-          thumbnails: thumbnails,
-          itemBuilder: _childItem,
+      ScrollBehavior? scrollBehavior,
+    }) {
+      Widget viewer = Viewfinder(
+        itemCount: itemCount,
+        controller: controller,
+        reverse: reverse,
+        onPageChanged: changes.add,
+        thumbnails: thumbnails,
+        itemBuilder: _childItem,
+      );
+      if (scrollBehavior != null) {
+        viewer = ScrollConfiguration(behavior: scrollBehavior, child: viewer);
+      }
+      return _app(
+        Directionality(
+          textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+          child: viewer,
         ),
-      ),
-    );
+      );
+    }
 
     Offset stripCenter(WidgetTester tester) =>
         tester.getCenter(find.byType(ViewfinderThumbnailStrip));
@@ -748,6 +791,25 @@ void main() {
       expect(controller.currentIndex, index);
     });
 
+    testWidgets('under app physics that never coast, a fling snaps to the '
+        'tile nearest the release point', (tester) async {
+      await tester.pumpWidget(
+        gallery(scrollBehavior: const _NoCoastBehavior()),
+      );
+      await tester.pumpAndSettle();
+      // A 300-px fling (its events carry timestamps, so the release has
+      // velocity). Without coasting the strip rests where the finger
+      // left it, less the touch slop, then snaps: 282 px → tile 5.
+      await tester.fling(
+        find.byType(ViewfinderThumbnailStrip),
+        const Offset(-300, 0),
+        3000,
+      );
+      await tester.pumpAndSettle();
+      expect(_stripPosition(tester).pixels, closeTo(5 * _extent, 0.5));
+      expect(controller.currentIndex, 5);
+    });
+
     testWidgets('a mouse wheel scroll snaps and selects', (tester) async {
       await tester.pumpWidget(gallery());
       await tester.pumpAndSettle();
@@ -806,6 +868,13 @@ void main() {
         false,
         ViewfinderThumbnailPosition.left,
         const Offset(0, -3 * _extent),
+      ),
+      (
+        'vertical (left), reverse',
+        false,
+        true,
+        ViewfinderThumbnailPosition.left,
+        const Offset(0, 3 * _extent),
       ),
     ]) {
       testWidgets('$name: the tile under the centre becomes current', (
@@ -905,6 +974,29 @@ void main() {
       await gesture.up();
     });
   });
+}
+
+/// App-level scroll behaviour whose physics never coast after a release.
+class _NoCoastBehavior extends ScrollBehavior {
+  const _NoCoastBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const _NoCoastPhysics();
+}
+
+class _NoCoastPhysics extends ClampingScrollPhysics {
+  const _NoCoastPhysics({super.parent});
+
+  @override
+  _NoCoastPhysics applyTo(ScrollPhysics? ancestor) =>
+      _NoCoastPhysics(parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) => null;
 }
 
 /// A custom bar that ends its scrub when it is disposed.
