@@ -18,6 +18,7 @@
 * `ViewfinderController.jumpTo` / `animateTo` called while the gallery leaves the tree (from a descendant's `dispose`, say) no longer throw; they do nothing.
 * With `ViewfinderThumbnails(safeArea: false)`, `chromeOverlays` no longer keep the bar edge's safe-area inset in their `MediaQuery`: the inset is reduced by the bar's thickness, so an overlay's own `SafeArea` clears only the part of the inset the bar leaves uncovered.
 * The default thumbnail tile decoded every photo into a square (`ResizeImage` with both sides set), squashing non-square photos before the cover fit cropped them. It now decodes at the smallest size that covers the tile with the photo's own aspect ratio.
+* An item whose `image` is a `ResizeImage` no longer trips a debug assertion in the default thumbnail tile (a `ResizeImage` cannot wrap another); the tile decodes the photo inside it at the tile's size.
 
 ### Other
 

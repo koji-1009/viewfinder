@@ -6,6 +6,7 @@ library;
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/position_axis.dart';
+import 'package:viewfinder/src/internal/thumbnail_defaults.dart';
 import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 
 /// Where the thumbnail strip sits relative to the main viewer.
@@ -48,10 +49,8 @@ class ViewfinderThumbnails {
     this.spacing = 4,
     this.padding = const .all(8),
     this.safeArea = true,
-    this.selectedBorder = const Border.fromBorderSide(
-      BorderSide(color: colors.white, width: 2),
-    ),
-    this.unselectedOpacity = 0.55,
+    this.selectedBorder = defaultSelectedBorder,
+    this.unselectedOpacity = defaultUnselectedOpacity,
     this.backgroundColor = colors.black54,
     this.errorBuilder,
     this.itemBuilder,
@@ -72,10 +71,8 @@ class ViewfinderThumbnails {
     required ViewfinderThumbnailItemBuilder this.itemBuilder,
     this.semanticLabelBuilder,
     this.selectOnScroll = false,
-  }) : selectedBorder = const Border.fromBorderSide(
-         BorderSide(color: colors.white, width: 2),
-       ),
-       unselectedOpacity = 0.55,
+  }) : selectedBorder = defaultSelectedBorder,
+       unselectedOpacity = defaultUnselectedOpacity,
        errorBuilder = null;
 
   /// Where the strip sits relative to the main viewer: the edge the

@@ -6,13 +6,18 @@ import 'package:viewfinder/src/viewfinder.dart' show Viewfinder;
 /// Wraps one gallery page's viewer: see [ViewfinderItem.pageFrameBuilder].
 ///
 /// Place [child] exactly once in the returned tree.
-typedef ViewfinderPageFrameBuilder =
-    Widget Function(BuildContext context, Widget child);
+typedef ViewfinderPageFrameBuilder = Widget Function(
+  BuildContext context,
+  Widget child,
+);
 
 /// [ViewfinderPageFrameBuilder] with the page's index, for
 /// `Viewfinder.images`.
-typedef ViewfinderIndexedPageFrameBuilder =
-    Widget Function(BuildContext context, int index, Widget child);
+typedef ViewfinderIndexedPageFrameBuilder = Widget Function(
+  BuildContext context,
+  int index,
+  Widget child,
+);
 
 /// Describes a single page of a [Viewfinder] gallery.
 ///
@@ -138,7 +143,16 @@ sealed class ViewfinderItem {
   ///   state (zoom, loaded image). The frame's own state follows the
   ///   content: when a slot starts showing other content (a different
   ///   [ViewfinderItem.new] `image`, or a different
-  ///   [ViewfinderItem.child] `contentKey`), the frame is built afresh.
+  ///   [ViewfinderItem.child] `contentKey`), the frame is built afresh;
+  ///   a resize that changes only a `ResizeImage` around the same
+  ///   photo keeps it. Like any page state, it lasts as long as the
+  ///   page is built: a page that leaves the pager's cache starts over
+  ///   (unless `Viewfinder.keepAlivePages`), and each loop slot showing
+  ///   the same item has its own.
+  /// - The zoomed photo is not clipped to `child`'s rect: it paints over
+  ///   frame widgets painted before `child`, beside or above it. Put
+  ///   `child` first in a `Stack`, or wrap it in `ClipRect` when the
+  ///   frame lays out widgets next to it (a caption above the photo).
   /// - Widgets that keep an old and a new child mounted together, such
   ///   as `AnimatedSwitcher` and `AnimatedCrossFade`, must animate only
   ///   the overlay — `Stack(children: [child, AnimatedSwitcher(child:
@@ -149,23 +163,30 @@ sealed class ViewfinderItem {
   ///   `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` in a
   ///   `ViewfinderThumbnails.custom` builder.
   ///
-  /// Gestures: any hit-testable widget in the frame (an opaque box, but
-  /// also `Text` or an `Image`) receives pointer events before the
-  /// viewer, so inside its rect it blocks this page's own gestures —
-  /// pinch and pan zoom, double-tap and double-tap-drag zoom, mouse-wheel
-  /// zoom, [onLongPress], [onLongPressStart], and [onSecondaryTapUp].
-  /// Wrap such a widget in `IgnorePointer` to let those gestures
-  /// through. Gestures the gallery handles above the page keep working
-  /// over it: swiping between pages, the chrome tap, drag-to-dismiss,
-  /// and wheel paging. Over a blocking widget:
+  /// Gestures: any hit-testable widget the frame paints over `child`
+  /// (an opaque box, but also `Text` or an `Image`) receives pointer
+  /// events before the viewer, so inside its rect it blocks this page's
+  /// own gestures — pinch and pan zoom, double-tap and double-tap-drag
+  /// zoom, mouse-wheel zoom, [onLongPress], [onLongPressStart], and
+  /// [onSecondaryTapUp]. Wrap such a widget in `IgnorePointer` to let
+  /// those gestures through, or wrap `child` in `AbsorbPointer` to block
+  /// them over the whole photo. Gestures the gallery handles above the
+  /// page keep working over it: swiping between pages, the chrome tap,
+  /// drag-to-dismiss, and wheel paging; in the default wheel-zoom mode
+  /// the wheel does nothing there. Over a blocking widget:
   /// - no double-tap recognizer competes, so a tap toggles the chrome at
   ///   once and a double-tap toggles it twice; an `onTap` of the widget
   ///   itself wins over the chrome tap;
-  /// - a page that was zoomed when the widget appeared stays
-  ///   swipe-locked until its zoom is reset, because the pan that would
-  ///   reach its edge no longer reaches the viewer — call
-  ///   `ViewfinderController.resetCurrentImage` before showing a
-  ///   blocking overlay;
+  /// - a photo that overflows the page — zoomed in, or shown at an
+  ///   [initialScale] that does not fit (a `cover` scale, a `contain`
+  ///   factor above 1) — keeps the page swipe-locked and drag-to-dismiss
+  ///   off, because the pan that would reach its edge no longer reaches
+  ///   the viewer. While a blocking widget covers the photo, give the
+  ///   item an [initialScale] that fits, such as
+  ///   `ViewfinderInitialScale.contain()`: a changed [initialScale]
+  ///   snaps the page back to it. A page zoomed in from a fitting
+  ///   [initialScale] needs `ViewfinderController.resetCurrentImage`
+  ///   before the widget appears;
   /// - the photo's [semanticLabel] is still read; wrap the photo in
   ///   `ExcludeSemantics` when the frame hides it.
   ///

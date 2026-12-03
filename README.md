@@ -246,9 +246,13 @@ ViewfinderItem(
       ? (context, child) => Stack(
           fit: StackFit.expand,
           children: [
-            ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-              child: ExcludeSemantics(child: child),
+            // AbsorbPointer: no zooming into, or long-pressing, the
+            // hidden photo. Swiping and drag-to-dismiss still work.
+            AbsorbPointer(
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                child: ExcludeSemantics(child: child),
+              ),
             ),
             Center(child: RevealButton(photo)),
           ],
@@ -257,7 +261,7 @@ ViewfinderItem(
 )
 ```
 
-Anything hit-testable in the frame blocks the page's own gestures (pinch, double-tap zoom, long-press) inside its rect; wrap it in `IgnorePointer` to let them through. Swiping, the chrome tap and drag-to-dismiss keep working over it. Animate only the overlay (`Stack([child, AnimatedSwitcher(child: barrier)])`), never a subtree that contains `child`. `Viewfinder.images` and `Viewfinder.single` forward `pageFrameBuilder` too.
+Anything hit-testable the frame paints over `child` blocks the page's own gestures (pinch, double-tap zoom, long-press) inside its rect; wrap it in `IgnorePointer` to let them through. The zoomed photo is not clipped to `child`: wrap `child` in `ClipRect` when the frame lays out widgets beside it, such as a caption above the photo. Swiping, the chrome tap and drag-to-dismiss keep working over it — as long as the photo fits the page: a photo that overflows (zoomed in, or an `initialScale` such as `cover`) keeps the page swipe-locked, and a blocking frame stops the pan that would unlock it. While a frame hides the photo, give the item a fitting `initialScale` (`ViewfinderInitialScale.contain()`), or call `controller.resetCurrentImage()` for a page the user zoomed. Animate only the overlay (`Stack([child, AnimatedSwitcher(child: barrier)])`), never a subtree that contains `child`. `Viewfinder.images` and `Viewfinder.single` forward `pageFrameBuilder` too.
 
 ## Page indicator
 

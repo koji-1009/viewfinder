@@ -6,6 +6,7 @@ import 'package:viewfinder/src/hero.dart';
 import 'package:viewfinder/src/initial_scale.dart';
 import 'package:viewfinder/src/internal/captured_scope.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/content_provider.dart';
 import 'package:viewfinder/src/internal/hero_shuttle.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
@@ -454,21 +455,15 @@ class _ViewfinderImageState extends State<ViewfinderImage>
     }
   }
 
-  /// The gallery's decode-size policy wraps providers in a
-  /// [ResizeImage] sized from the viewport, so a plain resize (device
-  /// rotation, split screen) rebuilds with different wrapper
-  /// dimensions. Content identity lives in the wrapped provider; the
-  /// wrapper alone changing must not reset the user's pan/zoom.
-  static ImageProvider _unwrapResize(ImageProvider p) =>
-      p is ResizeImage ? p.imageProvider : p;
-
+  /// A resize changes only a [ResizeImage] wrapper (see
+  /// [contentProvider]); it must not reset the user's pan/zoom.
   static bool _isContentSwap(ViewfinderImage a, ViewfinderImage b) =>
       switch ((a, b)) {
         (
           ViewfinderProviderImage(image: final ai),
           ViewfinderProviderImage(image: final bi),
         ) =>
-          _unwrapResize(ai) != _unwrapResize(bi),
+          contentProvider(ai) != contentProvider(bi),
         (
           ViewfinderChildImage(contentKey: final ak),
           ViewfinderChildImage(contentKey: final bk),

@@ -88,7 +88,54 @@ class CoverResizeImage extends ImageProvider<CoverResizeImageKey> {
       );
     }
 
-    final completer = imageProvider.loadImage(key._providerKey, decodeCover);
+    return _track(imageProvider.loadImage(key._providerKey, decodeCover), key);
+  }
+
+  // A provider that implements only the deprecated `loadBuffer` makes
+  // `loadImage` above return the framework's placeholder, and the
+  // framework then falls back to this method — as it does through
+  // `ResizeImage`, which the default thumbnail tile used before.
+  @override
+  @Deprecated(
+    'Implement loadImage for image loading. '
+    'This feature was deprecated after v3.7.0-1.4.pre.',
+  )
+  ImageStreamCompleter loadBuffer(
+    CoverResizeImageKey key,
+    // ignore: deprecated_member_use
+    DecoderBufferCallback decode,
+  ) {
+    Future<ui.Codec> decodeCover(
+      ui.ImmutableBuffer buffer, {
+      int? cacheWidth,
+      int? cacheHeight,
+      bool? allowUpscaling,
+    }) {
+      assert(
+        cacheWidth == null && cacheHeight == null && allowUpscaling == null,
+        'CoverResizeImage cannot wrap a provider that applies its own '
+        'cacheWidth, cacheHeight, or allowUpscaling.',
+      );
+      // [decode] takes a fixed size, but the covering size depends on
+      // the source's; decode through the size callback instead, which
+      // is what [decode] itself does underneath.
+      return PaintingBinding.instance.instantiateImageCodecWithSize(
+        buffer,
+        getTargetSize: (width, height) => targetSize(width, height, key._size),
+      );
+    }
+
+    return _track(
+      // ignore: deprecated_member_use
+      imageProvider.loadBuffer(key._providerKey, decodeCover),
+      key,
+    );
+  }
+
+  ImageStreamCompleter _track(
+    ImageStreamCompleter completer,
+    CoverResizeImageKey key,
+  ) {
     if (!kReleaseMode) {
       completer.debugLabel =
           '${completer.debugLabel} - CoverResized(${key._size})';

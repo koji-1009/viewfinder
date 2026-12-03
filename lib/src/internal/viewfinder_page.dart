@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/image.dart';
 import 'package:viewfinder/src/initial_scale.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/content_provider.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/pager_scope.dart';
 import 'package:viewfinder/src/item.dart';
@@ -74,38 +75,26 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
   // State (live zoom, loaded image).
   final GlobalKey _viewerKey = GlobalKey();
 
+  // The last scroll event the viewer was hit by (see the page-level
+  // Listener in build).
+  PointerEvent? _viewerScroll;
+
   @override
   Widget build(BuildContext context) {
-    final ViewfinderPage(
-      :item,
-      :isCurrent,
-      :controller,
-      :panGate,
-      :defaultInitialScale,
-      :doubleTapScales,
-      :defaultMinScale,
-      :defaultMaxScale,
-      :rotateEnabled,
-      :interactionEndFrictionCoefficient,
-      :rubberBandPan,
-      :pageSpacing,
-      :pagerAxis,
-      :filterQuality,
-      :onWheelDelta,
-      :wrapProvider,
-    ) = widget;
-    final initialScale = item.initialScale ?? defaultInitialScale;
-    final effectiveMin = item.minScale ?? defaultMinScale;
-    final effectiveMax = item.maxScale ?? defaultMaxScale;
-    final effectiveDoubleTapScales = item.doubleTapScales ?? doubleTapScales;
+    final item = widget.item;
+    final initialScale = item.initialScale ?? widget.defaultInitialScale;
+    final effectiveMin = item.minScale ?? widget.defaultMinScale;
+    final effectiveMax = item.maxScale ?? widget.defaultMaxScale;
+    final effectiveDoubleTapScales =
+        item.doubleTapScales ?? widget.doubleTapScales;
     // Only the currently-visible page carries a Hero. PageView pre-builds
     // neighbors (especially with allowImplicitScrolling), and if those
     // carried Heroes too, every adjacent-grid thumbnail would fly on pop.
-    final hero = isCurrent ? item.hero : null;
+    final hero = widget.isCurrent ? item.hero : null;
 
     Widget page = switch (item) {
       final ViewfinderImageItem item => ViewfinderImage(
-        image: wrapProvider?.call(item.image) ?? item.image,
+        image: widget.wrapProvider?.call(item.image) ?? item.image,
         thumbImage: item.thumbImage,
         initialScale: initialScale,
         doubleTapScales: effectiveDoubleTapScales,
@@ -118,16 +107,17 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
         onLongPress: item.onLongPress,
         onLongPressStart: item.onLongPressStart,
         onSecondaryTapUp: item.onSecondaryTapUp,
-        controller: controller,
-        panGate: panGate,
-        rotateEnabled: rotateEnabled,
-        interactionEndFrictionCoefficient: interactionEndFrictionCoefficient,
+        controller: widget.controller,
+        panGate: widget.panGate,
+        rotateEnabled: widget.rotateEnabled,
+        interactionEndFrictionCoefficient:
+            widget.interactionEndFrictionCoefficient,
         backgroundColor: colors.transparent,
-        filterQuality: filterQuality,
+        filterQuality: widget.filterQuality,
         thumbCrossFadeDuration: item.thumbCrossFadeDuration,
         thumbCrossFadeCurve: item.thumbCrossFadeCurve,
         gaplessPlayback: item.gaplessPlayback,
-        rubberBandPan: rubberBandPan,
+        rubberBandPan: widget.rubberBandPan,
       ),
       final ViewfinderChildItem item => ViewfinderImage.child(
         initialScale: initialScale,
@@ -139,27 +129,38 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
         onLongPress: item.onLongPress,
         onLongPressStart: item.onLongPressStart,
         onSecondaryTapUp: item.onSecondaryTapUp,
-        controller: controller,
-        panGate: panGate,
-        rotateEnabled: rotateEnabled,
-        interactionEndFrictionCoefficient: interactionEndFrictionCoefficient,
+        controller: widget.controller,
+        panGate: widget.panGate,
+        rotateEnabled: widget.rotateEnabled,
+        interactionEndFrictionCoefficient:
+            widget.interactionEndFrictionCoefficient,
         backgroundColor: colors.transparent,
-        rubberBandPan: rubberBandPan,
+        rubberBandPan: widget.rubberBandPan,
         contentKey: item.contentKey,
         child: item.child,
       ),
     };
 
-    final viewer = KeyedSubtree(key: _viewerKey, child: page);
+    final viewer = KeyedSubtree(
+      key: _viewerKey,
+      child: Listener(
+        onPointerSignal: (event) => _viewerScroll = event.original ?? event,
+        child: page,
+      ),
+    );
     page = viewer;
     if (item.pageFrameBuilder case final frameBuilder?) {
       // The frame's own state follows the content, not the slot: a
       // slot that starts showing other content (re-order, swap-in) gets
       // a fresh frame — the same signal the viewer resets its pan/zoom
-      // on.
+      // on (a resize, which changes only a ResizeImage wrapper, is not
+      // other content).
       page = KeyedSubtree(
         key: ValueKey<Object>(switch (item) {
-          ViewfinderImageItem(:final image) => (ViewfinderImageItem, image),
+          ViewfinderImageItem(:final image) => (
+            ViewfinderImageItem,
+            contentProvider(image),
+          ),
           ViewfinderChildItem(:final contentKey) => (
             ViewfinderChildItem,
             contentKey,
@@ -178,11 +179,28 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     // mode would change the element tree on a runtime
     // mouseWheelBehavior flip and recreate the page, dropping its
     // live zoom.
+    //
+    // Zoom mode: a scroll over a part of the frame the viewer is not hit
+    // under (a blocking overlay, a caption beside the photo) is consumed
+    // here, so the pager does not scroll under it — over the photo the
+    // wheel zooms instead. A scroll the viewer was hit by is left to it.
     page = Listener(
       onPointerSignal: (event) {
-        final onWheel = onWheelDelta;
-        if (onWheel == null || event is! PointerScrollEvent) return;
-        final (:along, :cross) = splitScrollDelta(event.scrollDelta, pagerAxis);
+        if (event is! PointerScrollEvent) return;
+        final onWheel = widget.onWheelDelta;
+        if (onWheel == null) {
+          if (!identical(event.original ?? event, _viewerScroll)) {
+            GestureBinding.instance.pointerSignalResolver.register(
+              event,
+              (_) {},
+            );
+          }
+          return;
+        }
+        final (:along, :cross) = splitScrollDelta(
+          event.scrollDelta,
+          widget.pagerAxis,
+        );
         if (along.abs() <= cross.abs()) return;
         GestureBinding.instance.pointerSignalResolver.register(event, (_) {
           onWheel(event, along);
@@ -192,16 +210,17 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     );
 
     page = PagerScope(
-      axis: pagerAxis,
-      wheelPaging: onWheelDelta != null,
+      axis: widget.pagerAxis,
+      wheelPaging: widget.onWheelDelta != null,
       child: page,
     );
 
     // Spacing goes on the pager's own axis — horizontal gaps between
     // horizontally-paged pages, vertical gaps for a vertical pager.
+    final pageSpacing = widget.pageSpacing;
     return pageSpacing > 0
         ? Padding(
-            padding: pagerAxis == .horizontal
+            padding: widget.pagerAxis == .horizontal
                 ? .symmetric(horizontal: pageSpacing / 2)
                 : .symmetric(vertical: pageSpacing / 2),
             child: page,
