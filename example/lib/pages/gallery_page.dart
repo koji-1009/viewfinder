@@ -187,6 +187,7 @@ class _GalleryViewerState extends State<_GalleryViewer> {
         position: s.thumbnailsPosition,
         size: 64,
         safeArea: s.thumbnailsSafeArea,
+        selectOnScroll: s.thumbnailsSelectOnScroll,
         itemBuilder: (context, index, selected) => Material(
           color: Colors.transparent,
           shape: RoundedRectangleBorder(
@@ -210,8 +211,37 @@ class _GalleryViewerState extends State<_GalleryViewer> {
       position: s.thumbnailsPosition,
       safeArea: s.thumbnailsSafeArea,
       size: 64,
+      selectOnScroll: s.thumbnailsSelectOnScroll,
     );
   }
+
+  /// The strip in a bar of the demo's own, under a caption that reads
+  /// the gallery's state from context.
+  ViewfinderBar? _buildBar(ViewfinderThumbnails? thumbnails) {
+    if (thumbnails == null) return null;
+    return ViewfinderBar(
+      position: thumbnails.position,
+      child: _CaptionBar(thumbnails: thumbnails),
+    );
+  }
+
+  /// Asks before leaving, as `Dismissible.confirmDismiss` would.
+  Future<bool?> _confirmLeave() => showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Leave the gallery?'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Stay'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Leave'),
+        ),
+      ],
+    ),
+  );
 
   ViewfinderPageIndicator? _buildIndicator(_Settings s) {
     if (!s.indicatorEnabled) return null;
@@ -223,6 +253,7 @@ class _GalleryViewerState extends State<_GalleryViewer> {
     if (!s.dismissEnabled) return null;
     return ViewfinderDismiss(
       onDismiss: () => context.pop(),
+      confirmDismiss: s.dismissConfirm ? _confirmLeave : null,
       slideType: s.dismissSlide,
       backgroundColor: Theme.of(context).colorScheme.surface,
     );
@@ -232,6 +263,7 @@ class _GalleryViewerState extends State<_GalleryViewer> {
   Widget build(BuildContext context) {
     final s = _Settings.of(context);
     final images = DemoPhotos.images;
+    final thumbnails = _buildThumbnails(s);
     return Scaffold(
       body: Viewfinder(
         itemCount: images.length,
@@ -247,13 +279,20 @@ class _GalleryViewerState extends State<_GalleryViewer> {
         defaultInitialScale: s.initialScale,
         precacheAdjacent: s.precacheAdjacent,
         pagerAxis: s.pagerAxis,
+        reverse: s.reverse,
+        loop: s.loop,
+        keepAlivePages: s.keepAlivePages,
+        immersiveSystemUi: s.immersiveSystemUi,
+        decodeSizeMultiplier: s.decodeSizeMultiplier,
         mouseWheelBehavior: s.mouseWheelBehavior,
         rotateEnabled: s.rotateEnabled,
         swipeDragDevices: s.dragDevices,
         doubleTapScales: const [1.0, 2.5, 5.0],
         indicator: _buildIndicator(s),
-        thumbnails: _buildThumbnails(s),
+        thumbnails: s.thumbnailsCaptionBar ? null : thumbnails,
+        thumbnailBar: s.thumbnailsCaptionBar ? _buildBar(thumbnails) : null,
         dismiss: _buildDismiss(s),
+        dismissOnOverscroll: s.overscrollDismissActive,
         chromeController: _chrome,
         chromeOverlays: _chrome == null
             ? const []
@@ -325,6 +364,59 @@ class _ChromeBar extends StatelessWidget {
   }
 }
 
+/// The `thumbnailBar` demo: a counter that reads the gallery's state
+/// from context and jumps back to the first photo, beside the built-in
+/// strip.
+class _CaptionBar extends StatelessWidget {
+  const _CaptionBar({required this.thumbnails});
+
+  final ViewfinderThumbnails thumbnails;
+
+  @override
+  Widget build(BuildContext context) {
+    final gallery = Viewfinder.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final runsHorizontally =
+        thumbnails.position == .top || thumbnails.position == .bottom;
+    final caption = Row(
+      mainAxisSize: .min,
+      children: [
+        Text(
+          '${gallery.currentIndex + 1} / ${gallery.itemCount}',
+          style: .new(color: scheme.onSurface),
+        ),
+        IconButton(
+          tooltip: 'First photo',
+          icon: Icon(Icons.first_page, color: scheme.onSurface),
+          onPressed: () {
+            gallery.chromeController?.bumpAutoHide();
+            gallery.controller.animateTo(0);
+          },
+        ),
+      ],
+    );
+    final strip = ViewfinderThumbnailStrip(config: thumbnails);
+    return ColoredBox(
+      color: scheme.surface.withValues(alpha: 0.72),
+      child: runsHorizontally
+          ? Column(
+              mainAxisSize: .min,
+              children: [
+                if (thumbnails.position == .bottom) caption,
+                strip,
+                if (thumbnails.position == .top) caption,
+              ],
+            )
+          : Column(
+              children: [
+                caption,
+                Expanded(child: strip),
+              ],
+            ),
+    );
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Settings UI and model — drives the live tuning panel.
 // -----------------------------------------------------------------------------
@@ -355,6 +447,53 @@ class _SettingsSheet extends StatelessWidget {
               if (settings.pagerAxis == .vertical) {
                 settings.dismissEnabled = false;
               }
+            }),
+          ),
+        ),
+        SwitchListTile(
+          dense: true,
+          title: const Text('reverse'),
+          value: settings.reverse,
+          onChanged: (v) => settings.update(() => settings.reverse = v),
+        ),
+        SwitchListTile(
+          dense: true,
+          title: const Text('loop'),
+          subtitle: const Text(
+            'Swiping past the last photo lands on the first.',
+          ),
+          value: settings.loop,
+          onChanged: (v) => settings.update(() => settings.loop = v),
+        ),
+        SwitchListTile(
+          dense: true,
+          title: const Text('keepAlivePages'),
+          value: settings.keepAlivePages,
+          onChanged: (v) => settings.update(() => settings.keepAlivePages = v),
+        ),
+        SwitchListTile(
+          dense: true,
+          title: const Text('immersiveSystemUi'),
+          subtitle: const Text(
+            'Status and navigation bars follow the chrome (mobile only).',
+          ),
+          value: settings.immersiveSystemUi,
+          onChanged: (v) =>
+              settings.update(() => settings.immersiveSystemUi = v),
+        ),
+        ListTile(
+          dense: true,
+          title: const Text('decodeSizeMultiplier'),
+          subtitle: SegmentedButton<double>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('native')),
+              ButtonSegment(value: 1, label: Text('1×')),
+              ButtonSegment(value: 2, label: Text('2×')),
+            ],
+            selected: {settings.decodeSizeMultiplier ?? 0},
+            onSelectionChanged: (s) => settings.update(() {
+              final v = s.first;
+              settings.decodeSizeMultiplier = v == 0 ? null : v;
             }),
           ),
         ),
@@ -495,6 +634,27 @@ class _SettingsSheet extends StatelessWidget {
             onChanged: (v) =>
                 settings.update(() => settings.thumbnailsCustomBuilder = v),
           ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('selectOnScroll'),
+            subtitle: const Text(
+              'Scrub: the tile at the strip’s centre is the current photo.',
+            ),
+            value: settings.thumbnailsSelectOnScroll,
+            onChanged: (v) =>
+                settings.update(() => settings.thumbnailsSelectOnScroll = v),
+          ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('thumbnailBar (counter + strip)'),
+            subtitle: const Text(
+              'The strip in a bar of the app’s own, beside a counter that '
+              'reads Viewfinder.of(context).',
+            ),
+            value: settings.thumbnailsCaptionBar,
+            onChanged: (v) =>
+                settings.update(() => settings.thumbnailsCaptionBar = v),
+          ),
         ],
         const _SectionLabel('Page indicator'),
         SwitchListTile(
@@ -527,7 +687,7 @@ class _SettingsSheet extends StatelessWidget {
               ? null
               : (v) => settings.update(() => settings.dismissEnabled = v),
         ),
-        if (settings.dismissEnabled)
+        if (settings.dismissEnabled) ...[
           ListTile(
             dense: true,
             title: const Text('slideType'),
@@ -541,6 +701,26 @@ class _SettingsSheet extends StatelessWidget {
                   settings.update(() => settings.dismissSlide = s.first),
             ),
           ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('confirmDismiss (ask first)'),
+            value: settings.dismissConfirm,
+            onChanged: (v) =>
+                settings.update(() => settings.dismissConfirm = v),
+          ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('dismissOnOverscroll'),
+            subtitle: settings.loop
+                ? const Text('Off while loop is on — no first or last photo.')
+                : const Text('Pull past the first or last photo to leave.'),
+            value: settings.overscrollDismissActive,
+            onChanged: settings.loop
+                ? null
+                : (v) =>
+                      settings.update(() => settings.dismissOnOverscroll = v),
+          ),
+        ],
         const _SectionLabel('Chrome controller'),
         SwitchListTile(
           dense: true,
@@ -600,6 +780,11 @@ class _Settings extends ChangeNotifier {
       context.dependOnInheritedWidgetOfExactType<_SettingsScope>()!.notifier!;
 
   Axis pagerAxis = .horizontal;
+  bool reverse = false;
+  bool loop = false;
+  bool keepAlivePages = false;
+  bool immersiveSystemUi = false;
+  double? decodeSizeMultiplier;
   ViewfinderMouseWheelBehavior mouseWheelBehavior = .zoom;
   int precacheAdjacent = 2;
   Set<PointerDeviceKind> dragDevices = kViewfinderDefaultSwipeDragDevices;
@@ -611,12 +796,21 @@ class _Settings extends ChangeNotifier {
   ViewfinderThumbnailPosition thumbnailsPosition = .bottom;
   bool thumbnailsCustomBuilder = false;
   bool thumbnailsSafeArea = true;
+  bool thumbnailsSelectOnScroll = false;
+  bool thumbnailsCaptionBar = false;
 
   bool indicatorEnabled = true;
   bool indicatorForceNumeric = false;
 
   bool dismissEnabled = true;
   ViewfinderDismissSlideType dismissSlide = .wholePage;
+  bool dismissConfirm = false;
+  bool dismissOnOverscroll = false;
+
+  /// Overscroll-to-dismiss needs drag-to-dismiss's callback and a first
+  /// and last page to pull past.
+  bool get overscrollDismissActive =>
+      dismissOnOverscroll && dismissEnabled && !loop;
 
   bool chromeEnabled = true;
   bool chromeAutoHideWhileZoomed = true;

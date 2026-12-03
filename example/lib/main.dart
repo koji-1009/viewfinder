@@ -1,5 +1,6 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:viewfinder_example/pages/content_warning_page.dart';
 import 'package:viewfinder_example/pages/embedded_zoom_page.dart';
 import 'package:viewfinder_example/pages/gallery_page.dart';
 import 'package:viewfinder_example/pages/rotation_page.dart';
@@ -37,6 +38,7 @@ class _ViewfinderDemoAppState extends State<ViewfinderDemoApp> {
           verticalPagerRoute,
           embeddedZoomRoute,
           rotationRoute,
+          contentWarningRoute,
         ],
       ),
     ],
@@ -122,6 +124,14 @@ const List<_Scenario> _scenarios = [
         'mouse / trackpad.',
     icon: Icons.rotate_right_outlined,
     path: RotationPage.routePath,
+  ),
+  _Scenario(
+    title: 'Content warning',
+    subtitle:
+        'pageFrameBuilder — a blurred barrier over sensitive photos and a '
+        'caption that does not zoom, plus blurred thumbnail tiles.',
+    icon: Icons.visibility_off_outlined,
+    path: ContentWarningPage.routePath,
   ),
 ];
 
