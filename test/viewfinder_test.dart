@@ -7,7 +7,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:viewfinder/src/internal/dismissible.dart';
 import 'package:viewfinder/src/internal/page_indicator_overlay.dart';
-import 'package:viewfinder/src/internal/thumbnail_bar.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
 import 'package:viewfinder/viewfinder.dart';
 
@@ -570,12 +569,12 @@ void main() {
       );
       await settleImages(tester);
       expect(
-        find.byType(ViewfinderThumbnailBar),
+        find.byType(ViewfinderThumbnailStrip),
         findsOneWidget,
         reason: 'position=$pos should build a ThumbnailBar',
       );
       // The strip overlays the full-bleed viewer on its edge.
-      final barRect = tester.getRect(find.byType(ViewfinderThumbnailBar));
+      final barRect = tester.getRect(find.byType(ViewfinderThumbnailStrip));
       final viewer = tester.getRect(find.byType(PageView));
       expect(viewer.size, tester.getSize(find.byType(Viewfinder)));
       switch (pos) {
@@ -854,7 +853,7 @@ void main() {
     await settleImages(tester);
 
     expect(find.byWidgetPredicate((w) => w is ViewfinderImage), findsOneWidget);
-    expect(find.byType(ViewfinderThumbnailBar), findsOneWidget);
+    expect(find.byType(ViewfinderThumbnailStrip), findsOneWidget);
 
     controller.animateTo(3);
     await tester.pumpAndSettle();
@@ -1272,7 +1271,7 @@ void main() {
     await settleImages(tester);
     // Tap the second thumbnail by finding the Nth Image widget inside
     // the thumbnail bar.
-    final bar = find.byType(ViewfinderThumbnailBar);
+    final bar = find.byType(ViewfinderThumbnailStrip);
     final thumbs = find.descendant(of: bar, matching: find.byType(Image));
     await tester.tap(thumbs.at(1), warnIfMissed: false);
     await tester.pumpAndSettle();
@@ -1298,13 +1297,13 @@ void main() {
       final thumb = tester.widget<Image>(
         find
             .descendant(
-              of: find.byType(ViewfinderThumbnailBar),
+              of: find.byType(ViewfinderThumbnailStrip),
               matching: find.byType(Image),
             )
             .first,
       );
       final fallback = thumb.errorBuilder!(
-        tester.element(find.byType(ViewfinderThumbnailBar)),
+        tester.element(find.byType(ViewfinderThumbnailStrip)),
         Exception('boom'),
         StackTrace.current,
       );
@@ -1334,13 +1333,13 @@ void main() {
     final thumb = tester.widget<Image>(
       find
           .descendant(
-            of: find.byType(ViewfinderThumbnailBar),
+            of: find.byType(ViewfinderThumbnailStrip),
             matching: find.byType(Image),
           )
           .first,
     );
     final widget = thumb.errorBuilder!(
-      tester.element(find.byType(ViewfinderThumbnailBar)),
+      tester.element(find.byType(ViewfinderThumbnailStrip)),
       Exception('boom'),
       StackTrace.current,
     );
@@ -1368,7 +1367,7 @@ void main() {
     // Each child item's thumb should render the child inside a SizedBox.
     expect(
       find.descendant(
-        of: find.byType(ViewfinderThumbnailBar),
+        of: find.byType(ViewfinderThumbnailStrip),
         matching: find.text('C0'),
       ),
       findsOneWidget,
@@ -1399,7 +1398,7 @@ void main() {
 
         final safeArea = tester.widget<SafeArea>(
           find.descendant(
-            of: find.byType(ViewfinderThumbnailBar),
+            of: find.byType(ViewfinderThumbnailStrip),
             matching: find.byType(SafeArea),
           ),
         );
@@ -1451,7 +1450,7 @@ void main() {
 
     expect(
       find.descendant(
-        of: find.byType(ViewfinderThumbnailBar),
+        of: find.byType(ViewfinderThumbnailStrip),
         matching: find.byType(SafeArea),
       ),
       findsNothing,
@@ -1489,7 +1488,7 @@ void main() {
     // get none.
     expect(
       find.descendant(
-        of: find.byType(ViewfinderThumbnailBar),
+        of: find.byType(ViewfinderThumbnailStrip),
         matching: find.byType(AnimatedOpacity),
       ),
       findsNothing,
@@ -2499,7 +2498,7 @@ void main() {
     // body. Find the ThumbnailBar and the Dismissible, assert the bar
     // is NOT an ancestor of the Dismissible.
     final dismissibleFinder = find.byType(ViewfinderDismissible);
-    final thumbBarFinder = find.byType(ViewfinderThumbnailBar);
+    final thumbBarFinder = find.byType(ViewfinderThumbnailStrip);
     expect(dismissibleFinder, findsOneWidget);
     expect(thumbBarFinder, findsOneWidget);
     // The thumbnail bar should NOT be inside the dismissible — that's
@@ -2527,7 +2526,7 @@ void main() {
     await settleImages(tester);
 
     final dismissibleFinder = find.byType(ViewfinderDismissible);
-    final thumbBarFinder = find.byType(ViewfinderThumbnailBar);
+    final thumbBarFinder = find.byType(ViewfinderThumbnailStrip);
     // In wholePage mode, the thumbnail bar IS inside the dismissible.
     expect(
       find.descendant(of: dismissibleFinder, matching: thumbBarFinder),

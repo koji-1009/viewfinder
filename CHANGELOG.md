@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### API additions
+
+* `Viewfinder.thumbnailBar` takes a `ViewfinderBar`: a widget of your own in the thumbnail strip's slot, built from a `ViewfinderGalleryHandle` (page count, current page, `goTo` / `scrubTo` / `endScrub`). The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome.
+* `ViewfinderThumbnailStrip` — the built-in strip as a public widget, for composing it inside a `ViewfinderBar`.
+* `ViewfinderThumbnails.selectOnScroll` — scrub through the gallery with the strip: it snaps a tile to its centre and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls it.
+* `ViewfinderThumbnails.crossExtentAt(position)`.
+
+### Bug fixes
+
+* Under `reverse: true` or an RTL `Directionality`, the thumbnail strip centred the selected tile off by the tile spacing, and with asymmetric `padding` under RTL it used the wrong side's inset. The spacing now trails each tile in scroll order and the leading inset follows the scroll direction; the default LTR layout is unchanged.
+* Turning `thumbnails` (or the page indicator / `chromeOverlays`) on or off at runtime no longer recreates the pager, which jumped back to the first page while `ViewfinderController.currentIndex` kept the old one.
+* With `ViewfinderThumbnails(safeArea: false)`, `chromeOverlays` no longer keep the bar edge's safe-area inset in their `MediaQuery`: the inset is reduced by the bar's thickness, so an overlay's own `SafeArea` clears only the part of the inset the bar leaves uncovered.
+
+### Other
+
 * Requires Flutter 3.50 and Dart 3.14 or later.
 * The test suite no longer imports `package:flutter/material.dart`; it runs on widgets-layer stand-ins for `MaterialApp`, `Scaffold` and `MaterialPageRoute`.
 * Stricter lint rules (`strict-inference`, `no_raw_types`, `always_use_package_imports`, `directives_ordering`, `prefer_final_locals` and others); the library now uses `package:` imports throughout. No behaviour change.

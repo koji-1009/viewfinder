@@ -171,6 +171,37 @@ Knobs on `Viewfinder` that control how pages flow.
 
 For the complementary "swipe past the last page to leave" gesture, see `dismissOnOverscroll` in [Gallery & paging](#gallery--paging).
 
+## Thumbnail strip
+
+`thumbnails: ViewfinderThumbnails(...)` overlays a strip on one edge of the full-bleed viewer, keeps the selected tile centred, and turns the page on a tap. `ViewfinderThumbnails.custom(itemBuilder: ...)` draws the tiles yourself.
+
+`selectOnScroll: true` turns the strip into a scrubber: it snaps so a tile always sits at its centre, and the centred tile becomes the current page while the user drags, flings, or wheel-scrolls the strip. The pager jumps without animating and `onPageChanged` fires for each page crossed; precaching and the screen-reader announcement wait until the scrub ends.
+
+```dart
+Viewfinder.images(
+  photos,
+  thumbnails: const ViewfinderThumbnails(selectOnScroll: true),
+)
+```
+
+`thumbnailBar: ViewfinderBar(builder: ...)` puts a widget of your own in the strip's slot. The builder gets a `ViewfinderGalleryHandle`: the page count, the current page, and `goTo` / `scrubTo` / `endScrub` to drive the gallery. The bar decides its own thickness; the indicator and `chromeOverlays` stay clear of it, and it fades with the chrome. `ViewfinderThumbnailStrip` is the built-in strip as a widget, to combine with other widgets in the slot:
+
+```dart
+Viewfinder(
+  itemCount: photos.length,
+  itemBuilder: (context, i) => ViewfinderItem(image: photos[i]),
+  thumbnailBar: ViewfinderBar(
+    builder: (context, gallery) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Caption('${gallery.currentIndex + 1} / ${gallery.itemCount}'),
+        ViewfinderThumbnailStrip(gallery: gallery),
+      ],
+    ),
+  ),
+)
+```
+
 ## Page indicator
 
 Sealed `ViewfinderPageIndicator`, three variants:
