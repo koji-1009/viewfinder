@@ -71,9 +71,9 @@ class EmbeddedZoomPage extends StatelessWidget {
                         // Embedded in a scrollable: scrolling belongs
                         // to the article.
                         enableMouseWheelZoom: false,
-                        backgroundColor: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerHighest,
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
                         semanticLabel: 'Embedded landscape photo',
                       ),
                     ),
@@ -103,9 +103,9 @@ class EmbeddedZoomPage extends StatelessWidget {
                         doubleTapScales: const [1, 2, 4],
                         maxScale: 6,
                         enableMouseWheelZoom: false,
-                        backgroundColor: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainer,
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainer,
                         child: const _ZoomableCard(),
                       ),
                     ),
@@ -147,9 +147,8 @@ class _Figure extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           caption,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ],
     );
@@ -182,9 +181,8 @@ class _ZoomableCard extends StatelessWidget {
             Text(
               'ViewfinderImage knobs (package defaults)',
               textAlign: .center,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(color: scheme.onSurface),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(color: scheme.onSurface),
             ),
             const SizedBox(height: 12),
             Table(
@@ -211,9 +209,8 @@ class _ZoomableCard extends StatelessWidget {
             Text(
               'Pinch or double-tap to read the fine print.',
               textAlign: .center,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
