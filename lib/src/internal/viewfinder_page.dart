@@ -7,6 +7,7 @@ import 'package:viewfinder/src/internal/content_provider.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/pager_scope.dart';
 import 'package:viewfinder/src/item.dart';
+import 'package:viewfinder/src/pan_boundary.dart';
 import 'package:viewfinder/src/pan_gate.dart';
 
 /// One page of a `Viewfinder` gallery.
@@ -32,6 +33,7 @@ class ViewfinderPage extends StatefulWidget {
     required this.rotateEnabled,
     required this.interactionEndFrictionCoefficient,
     required this.rubberBandPan,
+    required this.panBoundary,
     required this.pageSpacing,
     required this.pagerAxis,
     required this.filterQuality,
@@ -50,6 +52,7 @@ class ViewfinderPage extends StatefulWidget {
   final bool rotateEnabled;
   final double interactionEndFrictionCoefficient;
   final bool rubberBandPan;
+  final ViewfinderPanBoundary panBoundary;
   final double pageSpacing;
   final Axis pagerAxis;
   final FilterQuality filterQuality;
@@ -114,6 +117,7 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
         thumbCrossFadeCurve: item.thumbCrossFadeCurve,
         gaplessPlayback: item.gaplessPlayback,
         rubberBandPan: widget.rubberBandPan,
+        panBoundary: widget.panBoundary,
       ),
       final ViewfinderChildItem item => ViewfinderImage.child(
         initialScale: initialScale,

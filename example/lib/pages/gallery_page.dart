@@ -285,6 +285,7 @@ class _GalleryViewerState extends State<_GalleryViewer> {
         immersiveSystemUi: s.immersiveSystemUi,
         decodeSizeMultiplier: s.decodeSizeMultiplier,
         mouseWheelBehavior: s.mouseWheelBehavior,
+        panBoundary: s.panBoundary,
         rotateEnabled: s.rotateEnabled,
         swipeDragDevices: s.dragDevices,
         doubleTapScales: const [1.0, 2.5, 5.0],
@@ -509,6 +510,19 @@ class _SettingsSheet extends StatelessWidget {
             onSelectionChanged: (value) => settings.update(
               () => settings.mouseWheelBehavior = value.first,
             ),
+          ),
+        ),
+        ListTile(
+          dense: true,
+          title: const Text('panBoundary'),
+          trailing: SegmentedButton<ViewfinderPanBoundary>(
+            segments: const [
+              ButtonSegment(value: .image, label: Text('image')),
+              ButtonSegment(value: .viewport, label: Text('viewport')),
+            ],
+            selected: {settings.panBoundary},
+            onSelectionChanged: (value) =>
+                settings.update(() => settings.panBoundary = value.first),
           ),
         ),
         ListTile(
@@ -786,6 +800,7 @@ class _Settings extends ChangeNotifier {
   bool immersiveSystemUi = false;
   double? decodeSizeMultiplier;
   ViewfinderMouseWheelBehavior mouseWheelBehavior = .zoom;
+  ViewfinderPanBoundary panBoundary = .image;
   int precacheAdjacent = 2;
   Set<PointerDeviceKind> dragDevices = kViewfinderDefaultSwipeDragDevices;
   bool rotateEnabled = false;

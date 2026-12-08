@@ -10,6 +10,7 @@ import 'package:viewfinder/src/internal/content_provider.dart';
 import 'package:viewfinder/src/internal/hero_shuttle.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
+import 'package:viewfinder/src/pan_boundary.dart';
 import 'package:viewfinder/src/pan_gate.dart';
 
 export 'package:viewfinder/src/internal/zoomable_viewport.dart'
@@ -88,6 +89,9 @@ sealed class ViewfinderImage extends StatefulWidget {
        assert(interactionEndFrictionCoefficient > 0);
 
   /// Displays an [ImageProvider]. The most common constructor.
+  ///
+  /// `panBoundary` decides what a zoomed pan stops at; see
+  /// [ViewfinderPanBoundary].
   const factory ViewfinderImage({
     Key? key,
     required ImageProvider image,
@@ -121,6 +125,7 @@ sealed class ViewfinderImage extends StatefulWidget {
     Curve thumbCrossFadeCurve,
     bool gaplessPlayback,
     bool rubberBandPan,
+    ViewfinderPanBoundary panBoundary,
     bool doubleTapDragZoom,
     bool enableMouseWheelZoom,
   }) = ViewfinderProviderImage;
@@ -135,6 +140,10 @@ sealed class ViewfinderImage extends StatefulWidget {
   /// is unreliable (inline `Text(...)` etc. are fresh every rebuild),
   /// so the caller supplies a stable handle. For a single static
   /// `.child`, any constant works (e.g. `contentKey: 'main'`).
+  ///
+  /// The viewport bounds a zoomed pan, because the viewer cannot tell
+  /// where [child] paints inside it, so there is no `panBoundary` (see
+  /// [ViewfinderPanBoundary]).
   const factory ViewfinderImage.child({
     Key? key,
     required Widget child,
@@ -319,6 +328,7 @@ final class ViewfinderProviderImage extends ViewfinderImage {
     super.interactionEndFrictionCoefficient,
     super.semanticLabel,
     super.rubberBandPan,
+    this.panBoundary = .image,
     super.doubleTapDragZoom,
     super.enableMouseWheelZoom,
     this.thumbCrossFadeDuration = const .new(milliseconds: 200),
@@ -358,6 +368,13 @@ final class ViewfinderProviderImage extends ViewfinderImage {
   /// showing the previous frame while a new [image] decodes; when
   /// `false`, briefly shows nothing during the swap.
   final bool gaplessPlayback;
+
+  /// What bounds a zoomed pan, and where a page swipe takes over: the
+  /// photo as painted ([ViewfinderPanBoundary.image], default) or the
+  /// viewport-sized canvas it is fitted into, letterbox included
+  /// ([ViewfinderPanBoundary.viewport]). [ViewfinderImageController]'s
+  /// `contentFits` and `canSwipeToward` measure the same bounds.
+  final ViewfinderPanBoundary panBoundary;
 }
 
 /// Custom-widget [ViewfinderImage] variant.
@@ -413,8 +430,9 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
     super.initState();
     _transformation = ViewportController(baseScale: _baseScale)
       ..addListener(_notifyScaleChange);
-    // The swipe gates are derived against the viewport too.
-    _transformation.viewportListenable.addListener(_bumpController);
+    // The swipe gates are derived against the viewport and the content's
+    // rect in it too.
+    _transformation.geometryListenable.addListener(_bumpController);
     widget.controller?._attach(this);
   }
 
@@ -529,6 +547,9 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
   /// the content's *left* edge, so `right` is true when no such room
   /// is left (that edge has met the viewport's, or the content fits).
   ///
+  /// The bbox is the content's rect: the painted photo under
+  /// [ViewfinderPanBoundary.image], the viewport otherwise.
+  ///
   /// Always derived from the bbox — `scaleState` is rotation-blind
   /// (and an initial-scale factor above 1 overflows at its baseline),
   /// so it cannot stand in for "the content fits".
@@ -546,7 +567,10 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
     }
     const epsilon = 0.5;
     final viewport = _viewportSize;
-    final bbox = contentBbox(_transformation.value, viewport);
+    final bbox = contentBbox(
+      _transformation.value,
+      _transformation.contentRect,
+    );
     final fitsH = bbox.maxX - bbox.minX <= viewport.width + epsilon;
     final fitsV = bbox.maxY - bbox.minY <= viewport.height + epsilon;
     return (
@@ -587,10 +611,16 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
   /// Matrix landing on the absolute scale [clamped]: snaps onto the
   /// initial matrix when the target is the baseline (so a relative
   /// `1.0` always lands back exactly), otherwise scales around [focal].
-  Matrix4 _matrixForAbsScale(double clamped, Offset focal) =>
-      (clamped - _baseScale).abs() < 0.001
-      ? _initialMatrix()
-      : scaleAroundFocal(focal: focal, scale: clamped);
+  Matrix4 _matrixForAbsScale(double clamped, Offset focal) {
+    if ((clamped - _baseScale).abs() < 0.001) return _initialMatrix();
+    // A focal near the content's edge, or outside the viewport, would
+    // uncover what lies past it: land where a pan would settle instead.
+    return clampToViewport(
+      scaleAroundFocal(focal: focal, scale: clamped),
+      _viewportSize,
+      _transformation.contentRect,
+    );
+  }
 
   void _handleDoubleTap() {
     final base = _baseScale;
@@ -873,10 +903,12 @@ class _ImageBody extends StatelessWidget {
         :final thumbCrossFadeDuration,
         :final thumbCrossFadeCurve,
         :final gaplessPlayback,
+        :final panBoundary,
       ) =>
         _ImageWithOptionalThumb(
           image: image,
           thumb: thumbImage,
+          boundsPan: panBoundary == .image,
           boxFit: spec.initialScale.boxFit,
           filterQuality: filterQuality,
           loadingBuilder: loadingBuilder,
@@ -963,6 +995,7 @@ class _ImageWithOptionalThumb extends StatelessWidget {
   const _ImageWithOptionalThumb({
     required this.image,
     required this.thumb,
+    required this.boundsPan,
     required this.boxFit,
     required this.filterQuality,
     required this.loadingBuilder,
@@ -975,6 +1008,10 @@ class _ImageWithOptionalThumb extends StatelessWidget {
 
   final ImageProvider image;
   final ImageProvider? thumb;
+
+  /// Whether what the images show bounds the viewport's pan
+  /// ([ViewportImage]).
+  final bool boundsPan;
   final BoxFit boxFit;
   final FilterQuality filterQuality;
   final ImageLoadingBuilder? loadingBuilder;
@@ -989,22 +1026,33 @@ class _ImageWithOptionalThumb extends StatelessWidget {
     // Parent (`ZoomableViewport`) wraps us in a tight-sized `SizedBox`,
     // so `Image.fit` already lays out against the viewport — no
     // `LayoutBuilder` / explicit width/height needed here.
+    final errorBuilder = this.errorBuilder;
     Widget img = Image(
       image: image,
       fit: boxFit,
       filterQuality: filterQuality,
       loadingBuilder: loadingBuilder,
-      errorBuilder: errorBuilder,
+      // An error widget in the photo's place has no extent to bound the
+      // pan by: marked, it leaves that to the viewport, not to the thumb
+      // underneath.
+      errorBuilder: errorBuilder == null || !boundsPan
+          ? errorBuilder
+          : (context, error, stackTrace) =>
+                ViewportImage(child: errorBuilder(context, error, stackTrace)),
       gaplessPlayback: gaplessPlayback,
-      frameBuilder: thumb == null
+      frameBuilder: thumb == null && !boundsPan
           ? null
-          : (context, child, frame, wasSyncLoaded) => _MainImageFade(
-              hasFrame: frame != null,
-              gaplessPlayback: gaplessPlayback,
-              duration: thumbCrossFadeDuration,
-              curve: thumbCrossFadeCurve,
-              child: child,
-            ),
+          : (context, child, frame, wasSyncLoaded) {
+              if (boundsPan) child = ViewportImage(child: child);
+              if (thumb == null) return child;
+              return _MainImageFade(
+                hasFrame: frame != null,
+                gaplessPlayback: gaplessPlayback,
+                duration: thumbCrossFadeDuration,
+                curve: thumbCrossFadeCurve,
+                child: child,
+              );
+            },
     );
     if (thumb case final t?) {
       img = Stack(
@@ -1016,6 +1064,10 @@ class _ImageWithOptionalThumb extends StatelessWidget {
             filterQuality: .low,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            frameBuilder: boundsPan
+                ? (_, child, _, _) =>
+                      ViewportImage(placeholder: true, child: child)
+                : null,
           ),
           img,
         ],
@@ -1198,7 +1250,10 @@ class ViewfinderImageController extends ChangeNotifier {
   /// True when the content currently fits entirely within the viewport
   /// (no pan room on either axis); returns `true` while detached.
   /// `false` while zoomed past the viewport, rotated so the bounding
-  /// box overflows, or at an initial-scale factor above 1.
+  /// box overflows, or at an initial-scale factor above 1. Under
+  /// [ViewfinderPanBoundary.image] (the default for image-backed
+  /// viewers) the content is the photo as painted, without its
+  /// letterbox.
   bool get contentFits {
     final signal = _lastSignal ?? _state?._swipeSignals();
     return signal?.fits ?? true;
@@ -1222,6 +1277,10 @@ class ViewfinderImageController extends ChangeNotifier {
   /// of the page navigation: a finger moving [AxisDirection.right]
   /// pulls the content right and is exhausted once the content's left
   /// edge meets the viewport's left.
+  ///
+  /// The content's edges are the painted photo's under
+  /// [ViewfinderPanBoundary.image], the viewport-sized canvas's
+  /// otherwise.
   bool canSwipeToward(AxisDirection direction) {
     final signal = _lastSignal ?? _state?._swipeSignals();
     if (signal == null) return true;
@@ -1244,7 +1303,10 @@ class ViewfinderImageController extends ChangeNotifier {
 
   /// Animate to a specific scale — relative to the initial baseline,
   /// like [scale] — optionally around a focal point (defaults to the
-  /// viewport center).
+  /// viewport center). The target lands where a pan would settle: a
+  /// [focal] near the content's edge, or outside the viewport, does not
+  /// uncover what lies past it — the letterbox, under
+  /// [ViewfinderPanBoundary.image].
   void animateToScale(double scale, {Offset? focal}) =>
       _target?.scaleTo(scale, focal: focal);
 

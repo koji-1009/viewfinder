@@ -43,7 +43,7 @@ controller.canSwipeToward(AxisDirection.left); // direction-aware: no more room 
 controller.scaleState;                // ViewfinderScaleState
 ```
 
-`canSwipeToward` takes the direction of the _finger motion_: a finger moving right pulls the content right and is exhausted once the content's left edge meets the viewport's left. The check runs in screen space (the rotated content's AABB against the viewport), matching what a screen-axis pager needs. The bundled gallery uses exactly this to hand off pans to the pager only in the direction the photo has run out of content.
+`canSwipeToward` takes the direction of the _finger motion_: a finger moving right pulls the content right and is exhausted once the content's left edge meets the viewport's left. The check runs in screen space (the rotated content's AABB against the viewport), matching what a screen-axis pager needs; for an image-backed viewer the content is the photo as painted under the default `panBoundary` (`ViewfinderPanBoundary.image`), so a zoomed `contain` photo hands off at its own edge, not its letterbox's. The bundled gallery uses exactly this to hand off pans to the pager only in the direction the photo has run out of content.
 
 Embedding a standalone `ViewfinderImage` in your own scrollable? `panGate` is the other half of the handoff: once a single-pointer pan's dominant direction is known, return a `ViewfinderPanVerdict` — `release` hands the drag to your pager, `claim` keeps a zoomed pan away from ancestor recognizers that would win at their smaller hit-slop, `compete` leaves normal arena rules in place.
 

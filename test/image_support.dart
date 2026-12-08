@@ -12,16 +12,29 @@ import 'package:flutter_test/flutter_test.dart';
 // framework a pre-baked `ui.Image` (created via `createTestImage`)
 // through a synchronous `ImageProvider`.
 late ui.Image _testImage;
+late ui.Image _landscapeImage;
+late ui.Image _portraitImage;
 
 /// Call from `setUpAll` before any [memoryImage] resolves.
 Future<void> prepareTestImage() async {
   _testImage = await createTestImage(width: 1, height: 1);
+  _landscapeImage = await createTestImage(width: 4, height: 3);
+  _portraitImage = await createTestImage(width: 3, height: 4);
 }
+
+enum _Shape { square, landscape, portrait }
+
+ui.Image _imageOf(_Shape shape) => switch (shape) {
+  _Shape.square => _testImage,
+  _Shape.landscape => _landscapeImage,
+  _Shape.portrait => _portraitImage,
+};
 
 @immutable
 class _SyncImageProvider extends ImageProvider<_SyncImageProvider> {
-  const _SyncImageProvider(this._tag);
+  const _SyncImageProvider(this._tag, [this._shape = _Shape.square]);
   final Object _tag;
+  final _Shape _shape;
 
   @override
   Future<_SyncImageProvider> obtainKey(ImageConfiguration configuration) {
@@ -34,30 +47,46 @@ class _SyncImageProvider extends ImageProvider<_SyncImageProvider> {
     ImageDecoderCallback decode,
   ) {
     return OneFrameImageStreamCompleter(
-      SynchronousFuture(ImageInfo(image: _testImage.clone())),
+      SynchronousFuture(ImageInfo(image: _imageOf(_shape).clone())),
     );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is _SyncImageProvider && other._tag == _tag;
+      other is _SyncImageProvider &&
+      other._tag == _tag &&
+      other._shape == _shape;
 
   @override
-  int get hashCode => _tag.hashCode;
+  int get hashCode => Object.hash(_tag, _shape);
 }
 
 /// Codec-free provider; equal tags compare equal (provider identity).
 ImageProvider memoryImage([Object tag = 'default']) => _SyncImageProvider(tag);
 
+/// Codec-free 4×3 provider; equal tags compare equal.
+ImageProvider landscapeImage([Object tag = 'landscape']) =>
+    _SyncImageProvider(tag, _Shape.landscape);
+
+/// Codec-free 3×4 provider; equal tags compare equal.
+ImageProvider portraitImage([Object tag = 'portrait']) =>
+    _SyncImageProvider(tag, _Shape.portrait);
+
 /// Codec-free provider whose stream stays pending until [resolveNow] is
 /// called — lets a test observe the pre-resolution build (e.g. a Hero
 /// shuttle's fallback fit before the intrinsic size is known).
 class DeferredImageProvider extends ImageProvider<DeferredImageProvider> {
+  DeferredImageProvider({this.landscape = false});
+
+  /// Resolves to the 4×3 test image instead of the 1×1 one.
+  final bool landscape;
+
   final _completer = Completer<ImageInfo>();
 
-  /// Completes the pending stream with the shared 1×1 test image.
-  void resolveNow() =>
-      _completer.complete(ImageInfo(image: _testImage.clone()));
+  /// Completes the pending stream with the shared test image.
+  void resolveNow() => _completer.complete(
+    ImageInfo(image: (landscape ? _landscapeImage : _testImage).clone()),
+  );
 
   @override
   Future<DeferredImageProvider> obtainKey(ImageConfiguration configuration) =>

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### API additions
+
+* `panBoundary` on `ViewfinderImage` and `Viewfinder` takes a `ViewfinderPanBoundary`: what stops a zoomed pan and where a page swipe takes over — the photo as painted (`.image`, the default) or the viewport-sized canvas around it, letterbox included (`.viewport`). `Viewfinder.images` and `Viewfinder.single` forward it.
+
+### Behaviour changes
+
+* A zoomed photo pans only as far as its own edges: the letterbox of a `contain` fit stays out of view, and a page swipe takes over at the photo's edge. `ViewfinderImageController.contentFits`, `canSwipe` and `canSwipeToward` measure the photo too. Pass `panBoundary: ViewfinderPanBoundary.viewport` for the earlier behaviour.
+* A double-tap, `animateToScale` and `jumpToScale` land where a pan would settle: a `focal` near the edge or outside the viewport no longer uncovers what lies past the content.
+
+### Bug fixes
+
+* Content no longer rests out of bounds after a double-tap-drag, a wheel event or an animation the viewport resized under, and no longer jumps when a fling starts or a finger takes hold of it on its way back. A pan fling glides only along the axes the content overflows.
+
 ## 1.2.0
 
 Requires Flutter 3.50 and Dart 3.14 or later.

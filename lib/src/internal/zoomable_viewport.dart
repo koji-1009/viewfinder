@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
 import 'package:viewfinder/src/internal/pager_scope.dart';
@@ -58,12 +59,14 @@ enum _ScrollZoomPolicy {
 ///   image is already against the relevant edge.
 /// - Double-tap-drag continuous zoom (iOS Photos style) via
 ///   [DoubleTapDragRecognizer].
-/// - Rotated-bbox-aware translation clamping.
+/// - Rotated-bbox-aware translation clamping, against the viewport or
+///   the image painted in it ([ViewportImage]).
 /// - Post-release fling driven by Flutter's [FrictionSimulation].
 ///
 /// The [transformationController] holds the transform, the laid-out
-/// viewport size and the running animation; this widget drives it from
-/// gestures and paints its transform.
+/// viewport size, the rect the content is painted in and the running
+/// animation; this widget drives it from gestures and paints its
+/// transform.
 class ZoomableViewport extends StatefulWidget {
   const ZoomableViewport({
     super.key,
@@ -195,33 +198,22 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   bool get _reduceMotion =>
       mounted && MediaQuery.maybeDisableAnimationsOf(context) == true;
 
-  /// If the current matrix sits in rubber-band over-pan territory,
-  /// animate it back to the strict-clamp position.
-  void _snapBackIfOverPan() {
-    final current = _controller.value;
-    final clamped = _clampMatrix(current);
-    final dx = (clamped.storage[12] - current.storage[12]).abs();
-    final dy = (clamped.storage[13] - current.storage[13]).abs();
-    if (dx < 0.5 && dy < 0.5) return;
-    final scale = xyScale(current);
-    if (_reduceMotion || !scale.isFinite || scale <= 0) {
-      // Reduced motion jumps by request; a degenerate matrix (possible
-      // via jumpToTransform) jumps by necessity — Matrix4Tween
-      // decomposes its endpoints, and a singular one decomposes to NaN.
-      _controller.jumpTo(clamped);
-      return;
-    }
-    _controller.animateWith(
-      Matrix4Tween(begin: current.clone(), end: clamped),
-      duration: const .new(milliseconds: 220),
-    );
-  }
+  /// A gesture let go without a fling: whatever it left out of bounds —
+  /// a rubber-band over-pan, bounds that changed under it — settles.
+  void _settle() => _controller.settle(animate: !_reduceMotion);
 
   // ---------------- pinch / pan / rotate ---------------- //
 
   void _onScaleStart(ScaleStartDetails d) {
     _controller.beginInteraction();
-    _startMatrix = _controller.value.clone();
+    // The hand takes hold of the content where it is: a give it shows —
+    // an over-pan on its way back — is the pull the hand goes on from.
+    final held = _controller.value;
+    _startMatrix =
+        (widget.rubberBandPan
+                ? unclampFromViewport(held, _viewport, _controller.contentRect)
+                : held)
+            .clone();
     _startFocalViewport = d.localFocalPoint;
     _lastGestureFocal = d.localFocalPoint;
     _inGesture = true;
@@ -278,40 +270,54 @@ class _ZoomableViewportState extends State<ZoomableViewport>
     final v = d.velocity.pixelsPerSecond;
     final scaleV = d.scaleVelocity;
     final m = _controller.value;
-    final currentScale = xyScale(m);
 
-    // Pan fling only meaningful when the content actually overflows the
-    // viewport — when it fits there is no pan room. Checked on the bbox
-    // (not a scale threshold) so initial-scale factors above 1 and
-    // rotated content gate correctly too.
-    final bbox = contentBbox(m, _viewport);
-    final overflows =
-        bbox.maxX - bbox.minX > _viewport.width + 0.5 ||
-        bbox.maxY - bbox.minY > _viewport.height + 0.5;
-    final hasPanFling = v.distance >= kMinFlingVelocity && overflows;
+    // What the release leaves past the bounds — the elastic give of a
+    // pull past an edge, or off the centre of an axis the content fits —
+    // springs back from the release on, whatever else glides.
+    final rest = _clampMatrix(m);
+    final give = Offset(
+      m.storage[12] - rest.storage[12],
+      m.storage[13] - rest.storage[13],
+    );
+
+    // Pan fling only along an axis the content overflows and is within
+    // the bounds of: along one it fits there is no pan room, and past an
+    // edge it is already on its way back. Measured on the bbox (not a
+    // scale threshold) so initial-scale factors above 1, rotation and a
+    // letterboxed photo gate correctly.
+    final bbox = contentBbox(m, _controller.contentRect);
+    final overflowsX = bbox.maxX - bbox.minX > _viewport.width + 0.5;
+    final overflowsY = bbox.maxY - bbox.minY > _viewport.height + 0.5;
+    final panVelocity = Offset(
+      overflowsX && give.dx.abs() < 0.5 ? v.dx : 0,
+      overflowsY && give.dy.abs() < 0.5 ? v.dy : 0,
+    );
+    final hasPanFling = panVelocity.distance >= kMinFlingVelocity;
     // Scale fling: any time the user released with meaningful pinch
     // velocity, regardless of current scale (including when starting
     // exactly at minScale).
     final hasScaleFling = scaleV.abs() >= _kMinScaleFlingVelocity;
 
     if ((!hasPanFling && !hasScaleFling) || _reduceMotion) {
-      _snapBackIfOverPan();
+      _settle();
       return;
     }
 
     _startFling(
-      from: m,
-      velocity: hasPanFling ? v : Offset.zero,
+      from: rest,
+      give: give,
+      velocity: hasPanFling ? panVelocity : Offset.zero,
       scaleVelocity: hasScaleFling ? scaleV : 0.0,
-      startScale: currentScale,
     );
   }
 
+  /// Glides on from [from], a matrix inside the bounds, while [give] —
+  /// how far past them the gesture let go — springs back.
   void _startFling({
     required Matrix4 from,
+    required Offset give,
     required Offset velocity,
     required double scaleVelocity,
-    required double startScale,
   }) {
     final start = from.clone();
     final runner = FlingRunner(
@@ -319,27 +325,26 @@ class _ZoomableViewportState extends State<ZoomableViewport>
       position: Offset(start.storage[12], start.storage[13]),
       velocity: velocity,
       drag: widget.interactionEndFrictionCoefficient,
-      startScale: startScale,
+      startScale: xyScale(start),
       scaleVelocity: scaleVelocity,
       focal: _lastGestureFocal,
       minScale: widget.minScale,
       maxScale: widget.maxScale,
+      give: give,
     );
     // Allow elastic over-pan during the fling: past an edge the
     // displayed translation approaches the viewport-dim asymptote with
     // the rubber-band function rather than snapping flat against the
-    // edge. Once the simulation is done, whatever over-pan remains
-    // springs back to the strict-clamp position; a fling that is
-    // stopped does not.
-    _controller
-        .animateSimulation(
-          runner,
-          (t) =>
-              _clampMatrix(runner.matrixAt(t), elastic: widget.rubberBandPan),
-        )
-        .then((_) {
-          if (mounted) _snapBackIfOverPan();
-        });
+    // edge. Once the simulation is done, the controller settles whatever
+    // over-pan remains; a fling that is stopped does not.
+    _controller.animateSimulation(runner, (t) {
+      final give = runner.giveAt(t);
+      // The glide is clamped from inside the bounds: the give already
+      // shown is not stretched a second time.
+      return _clampMatrix(runner.matrixAt(t), elastic: widget.rubberBandPan)
+        ..storage[12] += give.dx
+        ..storage[13] += give.dy;
+    });
   }
 
   /// Matrix for zooming [start] by [factor] around [focal], with the
@@ -387,6 +392,7 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   void _onDoubleTapDragEnd() {
     _dtdStartMatrix = null;
     _controller.endInteraction();
+    _settle();
   }
 
   // ---------------- mouse wheel ---------------- //
@@ -422,20 +428,20 @@ class _ZoomableViewportState extends State<ZoomableViewport>
         return;
     }
 
-    _controller.stop();
     final next = _focalZoom(
       start: _controller.value,
       focal: event.localPosition,
       factor: factor,
     );
+    // An event that changes nothing leaves a running animation to land.
     if (next == null) return;
-    _controller.value = next;
+    _controller.jumpTo(next);
     // Consume so scrollables above us don't also handle it.
     GestureBinding.instance.pointerSignalResolver.register(event, (event) {});
   }
 
   Matrix4 _clampMatrix(Matrix4 m, {bool elastic = false}) =>
-      clampToViewport(m, _viewport, elastic: elastic);
+      clampToViewport(m, _viewport, _controller.contentRect, elastic: elastic);
 
   // ---------------- gestures plumbing ---------------- //
 
@@ -496,10 +502,11 @@ class _ZoomableViewportState extends State<ZoomableViewport>
   }
 }
 
-/// Fills the incoming constraints, applies that size to [controller]
-/// during layout, and paints and hit-tests [child] through the
-/// controller's transform — read at paint time, so a correction the
-/// controller made during this layout shows in this frame.
+/// Fills the incoming constraints, applies that size — and the rect the
+/// topmost [ViewportImage] below paints in — to [controller] during
+/// layout, and paints and hit-tests [child] through the controller's
+/// transform — read at paint time, so a correction the controller made
+/// during this layout shows in this frame.
 class _ViewportTransform extends SingleChildRenderObjectWidget {
   const _ViewportTransform({required this.controller, super.child});
 
@@ -521,6 +528,60 @@ class _ViewportTransform extends SingleChildRenderObjectWidget {
 class _RenderViewportTransform extends RenderTransform {
   _RenderViewportTransform(this._controller)
     : super(transform: _controller.value);
+
+  /// The [ViewportImage]s attached below; each adds and removes itself as
+  /// it attaches and detaches.
+  final Set<_RenderViewportImage> _images = {};
+
+  /// The rect the content is painted in, in a viewport of [viewport]:
+  /// where the image on top paints its frame, or the whole viewport while
+  /// none paints one or what is on top cannot be measured.
+  Rect _contentRect(Size viewport) {
+    _Painted? top;
+    for (final image in _images) {
+      final painted = image._painted;
+      if (painted == null) continue;
+      if (!image._placeholder) {
+        top = painted;
+        break;
+      }
+      top ??= painted;
+    }
+    return switch (top) {
+      (frame: (:final size, :final fit)) when !viewport.isEmpty =>
+        paintedContentRect(fit, size, viewport),
+      _ => Offset.zero & viewport,
+    };
+  }
+
+  void _applyGeometry(Size viewport) {
+    _controller.applyGeometry(viewport, _contentRect(viewport));
+    _syncTransform();
+  }
+
+  /// Whether this is laying its child out; it applies the images below
+  /// once that is done.
+  bool _layingOutChild = false;
+
+  /// An image below was laid out: it attached, or paints something else.
+  void _imageLaidOut() {
+    // Laid out on its own, the viewport's size is that of its last layout.
+    if (!_layingOutChild) _applyGeometry(_controller.viewportSize);
+  }
+
+  bool _relayoutScheduled = false;
+
+  /// An image below detached. A layout builder below this viewport may
+  /// have removed it, during a layout that cannot mark this viewport, so
+  /// the next frame lays it out.
+  void _imageDetached() {
+    if (_relayoutScheduled) return;
+    _relayoutScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _relayoutScheduled = false;
+      if (attached) markNeedsLayout();
+    }, debugLabel: 'ZoomableViewport.imageDetached');
+  }
 
   ViewportController _controller;
   set controller(ViewportController value) {
@@ -553,9 +614,109 @@ class _RenderViewportTransform extends RenderTransform {
 
   @override
   void performLayout() {
+    _layingOutChild = true;
     child?.layout(BoxConstraints.tight(size));
-    _controller.applyViewportSize(size);
-    _syncTransform();
+    _layingOutChild = false;
+    _applyGeometry(size);
+  }
+}
+
+/// What a [ViewportImage]'s child paints over the viewport: a decoded
+/// frame — its size in logical pixels, as `paintImage` measures it, and
+/// its fit — or, with no frame, something whose extent cannot be told.
+typedef _Painted = ({({Size size, BoxFit fit})? frame});
+
+/// Marks [child] — the frame an [Image] hands its `frameBuilder` — as an
+/// image the enclosing [ZoomableViewport] bounds a pan by: the pan stops
+/// at the edges of the topmost one painting a frame, as it is painted.
+/// Where none is (loading, an error widget in its place, a frame without
+/// pixels to measure as a web image shown through an HTML element), the
+/// viewport bounds the pan.
+class ViewportImage extends SingleChildRenderObjectWidget {
+  const ViewportImage({
+    super.key,
+    this.placeholder = false,
+    required Widget super.child,
+  });
+
+  /// Whether this image only stands in underneath another: it bounds the
+  /// pan while no other image of the viewport shows anything.
+  final bool placeholder;
+
+  /// What [child] paints: a frame, read from the [RawImage] an [Image]
+  /// built for it; null for an [Image] with no frame yet, which paints
+  /// nothing; no frame for anything else.
+  static _Painted? _paintedBy(Widget? child) => switch (child) {
+    Semantics(:final child?) => _paintedBy(child),
+    RawImage(image: null) => null,
+    RawImage(:final image?, :final scale, :final fit?) => (
+      frame: (size: Size(image.width / scale, image.height / scale), fit: fit),
+    ),
+    _ => (frame: null),
+  };
+
+  @override
+  RenderProxyBox createRenderObject(BuildContext context) =>
+      _RenderViewportImage(placeholder, _paintedBy(child));
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderViewportImage)
+      ..placeholder = placeholder
+      ..painted = _paintedBy(child);
+  }
+}
+
+class _RenderViewportImage extends RenderProxyBox {
+  _RenderViewportImage(this._placeholder, this._painted);
+
+  bool _placeholder;
+  set placeholder(bool value) {
+    if (value == _placeholder) return;
+    _placeholder = value;
+    if (_viewport != null) markNeedsLayout();
+  }
+
+  _Painted? _painted;
+  set painted(_Painted? value) {
+    if (value == _painted) return;
+    _painted = value;
+    if (_viewport != null) markNeedsLayout();
+  }
+
+  /// The viewport this image is attached under, if any: a Hero shuttle
+  /// flies it in the overlay, under none.
+  _RenderViewportTransform? _viewport;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    for (var node = parent; node != null; node = node.parent) {
+      if (node is _RenderViewportTransform) {
+        _viewport = node.._images.add(this);
+        markNeedsLayout();
+        return;
+      }
+    }
+  }
+
+  @override
+  void detach() {
+    _viewport
+      ?.._images.remove(this)
+      .._imageDetached();
+    _viewport = null;
+    super.detach();
+  }
+
+  // What this image paints changes no layout of its own. It is marked for
+  // layout to tell the viewport during layout, where the viewport applies
+  // its geometry — whether a build or a layout builder's rebuild, above
+  // or below the viewport, changed this image.
+  @override
+  void performLayout() {
+    super.performLayout();
+    _viewport?._imageLaidOut();
   }
 }
 
@@ -878,10 +1039,11 @@ class DoubleTapDragRecognizer extends OneSequenceGestureRecognizer {
 enum _State { idle, tap1Down, tap1Up, tap2Down, dragging }
 
 // ---------------------------------------------------------------------------
-// Fling: Flutter FrictionSimulations for X, Y and scale. The runner is
-// itself the Simulation the controller animates with: its position is
-// the elapsed time, which [FlingRunner.matrixAt] maps to the matrix, and
-// it is done once all three come to rest.
+// Fling: Flutter FrictionSimulations for X, Y and scale, and the spring
+// back of what the gesture let go past the bounds. The runner is itself
+// the Simulation the controller animates with: its position is the
+// elapsed time, which [FlingRunner.matrixAt] and [FlingRunner.giveAt] map
+// to the matrix, and it is done once all of them come to rest.
 // ---------------------------------------------------------------------------
 
 @visibleForTesting
@@ -896,6 +1058,7 @@ class FlingRunner extends Simulation {
     required this.focal,
     required this.minScale,
     required this.maxScale,
+    this.give = Offset.zero,
   }) : simX = FrictionSimulation(drag, position.dx, velocity.dx),
        simY = FrictionSimulation(drag, position.dy, velocity.dy),
        simScale = FrictionSimulation(drag, startScale, scaleVelocity);
@@ -909,6 +1072,14 @@ class FlingRunner extends Simulation {
   final double maxScale;
   final Offset focal;
 
+  /// How far past the bounds the gesture let the content go, on top of
+  /// [startMatrix]: it springs back as [ViewportController.settle] would
+  /// take it, while the rest glides.
+  final Offset give;
+
+  static final double _settleSeconds =
+      kViewportSettleDuration.inMicroseconds / Duration.microsecondsPerSecond;
+
   @override
   double x(double time) => time;
 
@@ -917,7 +1088,15 @@ class FlingRunner extends Simulation {
 
   @override
   bool isDone(double time) =>
-      simX.isDone(time) && simY.isDone(time) && simScale.isDone(time);
+      simX.isDone(time) &&
+      simY.isDone(time) &&
+      simScale.isDone(time) &&
+      (give == Offset.zero || time >= _settleSeconds);
+
+  /// What is left of [give] at [t].
+  Offset giveAt(double t) =>
+      give *
+      (1 - Curves.easeOutCubic.transform(math.min(t / _settleSeconds, 1)));
 
   Matrix4 matrixAt(double t) {
     // Scale change since release, applied as a delta around the focal

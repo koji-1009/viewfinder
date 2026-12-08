@@ -34,24 +34,38 @@ Matrix4 rotateAroundFocal({
     ? (along: delta.dx, cross: delta.dy)
     : (along: delta.dy, cross: delta.dx);
 
-/// Axis-aligned bounding box on screen for a 0..[viewport].width by
-/// 0..[viewport].height rect transformed by [m]. Correct under
-/// rotation, since the bbox is computed from all four projected corners.
+/// Where an image of [imageSize] is painted with [fit] inside a box of
+/// [box] — centred, as [Image] paints with its default alignment. For
+/// `cover` that is the whole box: the image overflows and is clipped.
+Rect paintedContentRect(BoxFit fit, Size imageSize, Size box) => Alignment
+    .center
+    .inscribe(applyBoxFit(fit, imageSize, box).destination, Offset.zero & box);
+
+/// Axis-aligned bounding box on screen for [content] transformed by
+/// [m]. [content] is a rect in the untransformed viewport's coordinates:
+/// the whole viewport, or where a photo is painted inside it. Correct
+/// under rotation, since the bbox is computed from all four projected
+/// corners.
 ({double minX, double maxX, double minY, double maxY}) contentBbox(
   Matrix4 m,
-  Size viewport,
+  Rect content,
 ) {
   // Unrolled into locals: this runs per frame during gestures and
   // animations (translation clamp + swipe-gate derivation), so no
   // per-call allocation.
   final v = m.storage;
-  final w = viewport.width;
-  final h = viewport.height;
-  final x0 = v[12], y0 = v[13]; // (0, 0)
-  final x1 = v[0] * w + v[12], y1 = v[1] * w + v[13]; // (w, 0)
-  final x2 = v[4] * h + v[12], y2 = v[5] * h + v[13]; // (0, h)
-  final x3 = v[0] * w + v[4] * h + v[12]; // (w, h)
-  final y3 = v[1] * w + v[5] * h + v[13];
+  final l = content.left;
+  final t = content.top;
+  final r = content.right;
+  final b = content.bottom;
+  final x0 = v[0] * l + v[4] * t + v[12]; // (l, t)
+  final y0 = v[1] * l + v[5] * t + v[13];
+  final x1 = v[0] * r + v[4] * t + v[12]; // (r, t)
+  final y1 = v[1] * r + v[5] * t + v[13];
+  final x2 = v[0] * l + v[4] * b + v[12]; // (l, b)
+  final y2 = v[1] * l + v[5] * b + v[13];
+  final x3 = v[0] * r + v[4] * b + v[12]; // (r, b)
+  final y3 = v[1] * r + v[5] * b + v[13];
   return (
     minX: math.min(math.min(x0, x1), math.min(x2, x3)),
     maxX: math.max(math.max(x0, x1), math.max(x2, x3)),
@@ -112,13 +126,19 @@ double _clampAxisDelta({
   return 0;
 }
 
-/// [m] translated so the content stays inside [viewport]: centered on
-/// an axis where it fits, edge to edge where it overflows — with
-/// elastic give past the bounds when [elastic]. Returns [m] itself
-/// when it needs no change, or while [viewport] is empty.
-Matrix4 clampToViewport(Matrix4 m, Size viewport, {bool elastic = false}) {
+/// [m] translated so [content] (a rect in the untransformed viewport's
+/// coordinates) stays inside [viewport]: centered on an axis where it
+/// fits, edge to edge where it overflows — with elastic give past the
+/// bounds when [elastic]. Returns [m] itself when it needs no change, or
+/// while [viewport] is empty.
+Matrix4 clampToViewport(
+  Matrix4 m,
+  Size viewport,
+  Rect content, {
+  bool elastic = false,
+}) {
   if (viewport.isEmpty) return m;
-  final bbox = contentBbox(m, viewport);
+  final bbox = contentBbox(m, content);
   final dx = _clampAxisDelta(
     min: bbox.minX,
     max: bbox.maxX,
@@ -135,6 +155,34 @@ Matrix4 clampToViewport(Matrix4 m, Size viewport, {bool elastic = false}) {
   return m.clone()
     ..storage[12] += dx
     ..storage[13] += dy;
+}
+
+/// The raw over-pan that [_rubberBand] shows as [shown]: its inverse.
+double _rubberBandPull(double shown, double viewportDim) {
+  if (shown <= 0 || viewportDim <= 0) return 0;
+  // No pull shows a whole viewport dimension; what lies further out than
+  // the band stretches (a free placement) reads as most of one.
+  final slack = math.max(viewportDim - shown, viewportDim / 10);
+  return shown * viewportDim / (_kRubberBandCoefficient * slack);
+}
+
+/// The inverse of [clampToViewport] with `elastic`: [m] with what it
+/// shows past the bounds stretched back into the pull that shows it, for
+/// a hand that takes hold of the content while it is out there — clamped
+/// elastically again, it stays where it is. Returns [m] itself when it
+/// is within the bounds.
+Matrix4 unclampFromViewport(Matrix4 m, Size viewport, Rect content) {
+  final rest = clampToViewport(m, viewport, content);
+  if (identical(rest, m)) return m;
+  double pull(double give, double viewportDim) =>
+      give.sign * _rubberBandPull(give.abs(), viewportDim);
+  final give = Offset(
+    m.storage[12] - rest.storage[12],
+    m.storage[13] - rest.storage[13],
+  );
+  return rest
+    ..storage[12] += pull(give.dx, viewport.width)
+    ..storage[13] += pull(give.dy, viewport.height);
 }
 
 /// 2D scale factor of [m], derived from the X column length.
