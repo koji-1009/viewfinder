@@ -23,6 +23,7 @@ import 'package:viewfinder/src/internal/viewfinder_page.dart';
 import 'package:viewfinder/src/item.dart';
 import 'package:viewfinder/src/keys.dart';
 import 'package:viewfinder/src/page_indicator.dart';
+import 'package:viewfinder/src/pan_boundary.dart';
 import 'package:viewfinder/src/pan_gate.dart';
 import 'package:viewfinder/src/thumbnail_bar.dart';
 import 'package:viewfinder/src/thumbnail_strip.dart';
@@ -67,6 +68,7 @@ class Viewfinder extends StatefulWidget {
     this.reverse = false,
     this.allowEdgeHandoff = true,
     this.rubberBandPan = true,
+    this.panBoundary = .image,
     this.onScaleStateChanged,
     this.announcePageChanges = true,
     this.pageAnnouncementBuilder,
@@ -161,6 +163,7 @@ class Viewfinder extends StatefulWidget {
     bool reverse = false,
     bool allowEdgeHandoff = true,
     bool rubberBandPan = true,
+    ViewfinderPanBoundary panBoundary = .image,
     ViewfinderScaleStateChanged? onScaleStateChanged,
     bool announcePageChanges = true,
     ViewfinderPageAnnouncementBuilder? pageAnnouncementBuilder,
@@ -237,6 +240,7 @@ class Viewfinder extends StatefulWidget {
       reverse: reverse,
       allowEdgeHandoff: allowEdgeHandoff,
       rubberBandPan: rubberBandPan,
+      panBoundary: panBoundary,
       onScaleStateChanged: onScaleStateChanged,
       announcePageChanges: announcePageChanges,
       pageAnnouncementBuilder: pageAnnouncementBuilder,
@@ -288,6 +292,7 @@ class Viewfinder extends StatefulWidget {
     Curve thumbCrossFadeCurve = Curves.easeOut,
     bool gaplessPlayback = true,
     bool rubberBandPan = true,
+    ViewfinderPanBoundary panBoundary = .image,
     ViewfinderScaleStateChanged? onScaleStateChanged,
     bool immersiveSystemUi = false,
     ViewfinderMouseWheelBehavior mouseWheelBehavior = .zoom,
@@ -328,6 +333,7 @@ class Viewfinder extends StatefulWidget {
       chromeOverlays: chromeOverlays,
       chromeFadeDuration: chromeFadeDuration,
       rubberBandPan: rubberBandPan,
+      panBoundary: panBoundary,
       onScaleStateChanged: onScaleStateChanged,
       immersiveSystemUi: immersiveSystemUi,
       mouseWheelBehavior: mouseWheelBehavior,
@@ -491,6 +497,14 @@ class Viewfinder extends StatefulWidget {
   /// page hard-clamps with no elastic give. Forwarded to each
   /// page's [ViewfinderImage.rubberBandPan].
   final bool rubberBandPan;
+
+  /// What bounds a zoomed pan on every image-backed page, and where a
+  /// page swipe takes over: the photo as painted
+  /// ([ViewfinderPanBoundary.image], default) or the viewport-sized
+  /// canvas around it, letterbox included
+  /// ([ViewfinderPanBoundary.viewport]). `.child` pages always pan within
+  /// the viewport.
+  final ViewfinderPanBoundary panBoundary;
 
   /// Fired when the current page's [ViewfinderScaleState] transitions
   /// (initial ⇄ zoomed) — the hook for app chrome that reacts to zoom,
@@ -1688,6 +1702,7 @@ class _ViewfinderState extends State<Viewfinder> {
           interactionEndFrictionCoefficient:
               widget.interactionEndFrictionCoefficient,
           rubberBandPan: widget.rubberBandPan,
+          panBoundary: widget.panBoundary,
           pageSpacing: widget.pageSpacing,
           pagerAxis: widget.pagerAxis,
           filterQuality: widget.filterQuality,

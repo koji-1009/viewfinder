@@ -17,7 +17,7 @@ For an "always 2×" feel, use `contain(2.0)`.
 
 ## Zoom & pan
 
-Knobs on `ViewfinderImage` that control how a single image responds to gestures. `Viewfinder` forwards the same knobs (`defaultInitialScale` / `minScale` / `maxScale` / `doubleTapScales` / `rotateEnabled` / `rubberBandPan` / `interactionEndFrictionCoefficient`) to every page.
+Knobs on `ViewfinderImage` that control how a single image responds to gestures. `Viewfinder` forwards the same knobs (`defaultInitialScale` / `minScale` / `maxScale` / `doubleTapScales` / `rotateEnabled` / `rubberBandPan` / `panBoundary` / `interactionEndFrictionCoefficient`) to every page.
 
 All scale knobs are **relative to the initial scale** — `1.0` always means "exactly as first shown", whatever `initialScale` resolves to.
 
@@ -26,6 +26,7 @@ All scale knobs are **relative to the initial scale** — `1.0` always means "ex
 | `minScale` / `maxScale`             | `1.0` / `8.0`                 | Hard zoom bounds, relative to the initial scale. `minScale` must be `<= 1.0` and `maxScale >= 1.0` so the initial state stays in bounds.                                                         |
 | `doubleTapScales`                   | `[1.0, 2.5, 5.0]`             | Cycle through these on each double-tap, relative to the initial scale. Pass `[]` to disable double-tap zoom (including double-tap-drag). Per-item override via `ViewfinderItem.doubleTapScales`. |
 | `rubberBandPan`                     | `true`                        | When zoomed and panned past an edge, the displacement diminishes elastically and snaps back on release. Pass `false` for hard edge clamping.                                                     |
+| `panBoundary`                       | `ViewfinderPanBoundary.image` | What stops a zoomed pan and where a page swipe takes over: the photo as painted (`.image`) or the viewport-sized canvas, letterbox included (`.viewport`). Image-backed viewers only.            |
 | `rotateEnabled`                     | `false`                       | Two-finger rotation. Off by default to keep the photo upright, as photo viewers do. Programmatic rotation through the controller works either way.                                               |
 | `interactionEndFrictionCoefficient` | `kViewfinderDefaultFlingDrag` | Friction for post-release fling on translation and scale. Lower = longer glide. Defaults to `0.0000135`.                                                                                         |
 | `panEnabled` / `scaleEnabled`       | `true` / `true`               | Disable pan or scale individually. Useful for embedded read-only zoom.                                                                                                                           |

@@ -2467,14 +2467,11 @@ void main() {
     );
     await settleImages(tester);
 
-    // Two Image widgets: thumb + main.
+    // Two Image widgets: the thumb, and the main stacked over it. The
+    // main's frameBuilder drives the cross-fade.
     final images = tester.widgetList<Image>(find.byType(Image)).toList();
     expect(images.length, 2);
-    // At least one (the main) has a frameBuilder wired — that's how
-    // the cross-fade is driven.
-    final main = images.firstWhere((i) => i.frameBuilder != null);
-    // At least one (the thumb) doesn't — no need to fade its own load.
-    expect(images.any((i) => i.frameBuilder == null), isTrue);
+    final [thumb, main] = images;
 
     // Mount the frameBuilder output for the pre-frame (frame=null,
     // opacity 0) and post-frame (frame=0, opacity 1) cases to assert
@@ -2491,7 +2488,6 @@ void main() {
     final afterFirstFrame = main.frameBuilder!(ctx, const SizedBox(), 0, true);
     // The thumb's errorBuilder collapses to nothing — if the thumb
     // can't decode, the main image (stacked on top) carries the page.
-    final thumb = images.firstWhere((i) => i.frameBuilder == null);
     expect(
       thumb.errorBuilder!(ctx, Exception('boom'), StackTrace.current),
       isA<SizedBox>(),
@@ -3509,9 +3505,7 @@ void main() {
         ),
       );
       await settleImages(tester);
-      final main = tester
-          .widgetList<Image>(find.byType(Image))
-          .firstWhere((i) => i.frameBuilder != null);
+      final main = tester.widgetList<Image>(find.byType(Image)).last;
       expect(main.gaplessPlayback, isFalse);
       final faded = tester.widget<AnimatedOpacity>(
         find.byType(AnimatedOpacity),
@@ -3539,9 +3533,7 @@ void main() {
         ),
       );
       await settleImages(tester);
-      final main = tester
-          .widgetList<Image>(find.byType(Image))
-          .firstWhere((i) => i.frameBuilder != null);
+      final main = tester.widgetList<Image>(find.byType(Image)).last;
       expect(main.gaplessPlayback, isFalse);
       final faded = tester.widget<AnimatedOpacity>(
         find.byType(AnimatedOpacity),
@@ -4689,9 +4681,12 @@ void main() {
             child: SizedBox(
               width: 200,
               height: 400,
+              // The 1×1 photo still fits this 200×400 box when rotated;
+              // the canvas does not.
               child: ViewfinderImage(
                 image: memoryImage(),
                 controller: imageController,
+                panBoundary: ViewfinderPanBoundary.viewport,
               ),
             ),
           ),

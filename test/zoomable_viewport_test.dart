@@ -981,6 +981,7 @@ void main() {
     FlingRunner runner({
       Offset velocity = Offset.zero,
       double scaleVelocity = 0,
+      Offset give = Offset.zero,
     }) => FlingRunner(
       startMatrix: Matrix4.identity(),
       position: Offset.zero,
@@ -991,6 +992,7 @@ void main() {
       focal: Offset.zero,
       minScale: 0.01,
       maxScale: 1000,
+      give: give,
     );
 
     test('x(time) is the elapsed time, and dx(time) is 1', () {
@@ -1009,6 +1011,32 @@ void main() {
       expect(runner(velocity: const Offset(1000, 0)).isDone(0), isFalse);
       expect(runner(velocity: const Offset(0, 1000)).isDone(0), isFalse);
       expect(runner(scaleVelocity: 1000).isDone(0), isFalse);
+    });
+
+    test('give springs back over the settle duration', () {
+      final r = runner(give: const Offset(40, -80));
+      expect(r.giveAt(0), const Offset(40, -80));
+      final mid = r.giveAt(0.11);
+      expect(mid.dx, inExclusiveRange(0, 40));
+      expect(mid.dy, inExclusiveRange(-80, 0));
+      // Ease-out: most of the way back by the halfway point.
+      expect(mid.dx, lessThan(20));
+      expect(r.giveAt(0.22), Offset.zero);
+      expect(r.giveAt(2), Offset.zero);
+    });
+
+    test('give keeps a runner with nothing to glide alive until it is '
+        'back', () {
+      final r = runner(give: const Offset(0, 30));
+      expect(r.isDone(0), isFalse);
+      expect(r.isDone(0.2), isFalse);
+      expect(r.isDone(0.22), isTrue);
+    });
+
+    test('without give, giveAt is zero throughout a glide', () {
+      final gliding = runner(velocity: const Offset(1000, 0));
+      expect(gliding.isDone(0.1), isFalse);
+      expect(gliding.giveAt(0.1), Offset.zero);
     });
   });
 
