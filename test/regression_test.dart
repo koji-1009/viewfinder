@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:viewfinder/src/internal/cover_resize_image.dart';
 import 'package:viewfinder/viewfinder.dart';
 
 import 'app_support.dart';
@@ -461,6 +462,47 @@ void main() {
         expect(errors, handled ? isEmpty : isNotEmpty);
       });
     }
+
+    testWidgets('decodeSizeMultiplier decodes a cover page to cover the '
+        'viewport, with one load for precache and page, and a resize keeps '
+        'the zoom', (tester) async {
+      final log = <int>[];
+      Widget app(Size size) => MediaQuery(
+        data: MediaQueryData(size: size),
+        child: Center(
+          child: SizedBox.fromSize(
+            size: size,
+            child: TestApp(
+              home: Viewfinder(
+                itemCount: 2,
+                decodeSizeMultiplier: 2,
+                itemBuilder: (_, i) => ViewfinderItem(
+                  image: _LoggedPhoto(i, log),
+                  // One cover page from the item, one from the default.
+                  initialScale: i == 0
+                      ? const ViewfinderInitialScale.cover()
+                      : null,
+                ),
+                defaultInitialScale: const ViewfinderInitialScale.cover(1.2),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(const Size(400, 600)));
+      await tester.pumpAndSettle();
+      expect(log, unorderedEquals([0, 1]));
+      final shown =
+          tester.widget<Image>(find.byType(Image).first).image
+              as CoverResizeImage;
+      expect((shown.width, shown.height), (800, 1200));
+
+      final image = tester.widget<ViewfinderImage>(_viewers().first).controller!
+        ..jumpToScale(3);
+      await tester.pumpWidget(app(const Size(600, 400)));
+      await tester.pumpAndSettle();
+      expect(image.scale, moreOrLessEquals(3));
+    });
 
     testWidgets('decodeSizeMultiplier replaces the ResizeImage of an item', (
       tester,

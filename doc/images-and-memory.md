@@ -13,7 +13,7 @@ Viewfinder(
 )
 ```
 
-Upscaling is never forced (`ResizeImagePolicy.fit`), so small sources keep decoding at their native size. For full manual control — or for a standalone `ViewfinderImage` — wrap the provider yourself:
+The photo decodes at the largest size that fits in that target; a page at a `cover` scale, which overflows the viewport, decodes at the smallest size that covers it, and so takes more memory when the photo and the viewport differ in shape. Upscaling is never forced, so small sources keep decoding at their native size. For full manual control — or for a standalone `ViewfinderImage` — wrap the provider yourself:
 
 ```dart
 ViewfinderItem(

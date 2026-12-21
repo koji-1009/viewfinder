@@ -62,10 +62,14 @@ class ViewfinderPage extends StatefulWidget {
   /// mode); cross-axis scroll keeps zooming.
   final void Function(PointerScrollEvent event, double along)? onWheelDelta;
 
-  /// Applied to an image-backed item's main provider before display —
-  /// the gallery's decode-size policy. The thumb provider is left
-  /// alone (it is already low-res).
-  final ImageProvider Function(ImageProvider provider)? wrapProvider;
+  /// Applied to an image-backed item's main provider, with the page's
+  /// initial scale, before display — the gallery's decode-size policy.
+  /// The thumb provider is left alone (it is already low-res).
+  final ImageProvider Function(
+    ImageProvider provider,
+    ViewfinderInitialScale initialScale,
+  )?
+  wrapProvider;
 
   @override
   State<ViewfinderPage> createState() => _ViewfinderPageState();
@@ -90,7 +94,8 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
 
     Widget page = switch (item) {
       final ViewfinderImageItem item => ViewfinderImage(
-        image: widget.wrapProvider?.call(item.image) ?? item.image,
+        image:
+            widget.wrapProvider?.call(item.image, initialScale) ?? item.image,
         thumbImage: item.thumbImage,
         initialScale: initialScale,
         doubleTapScales: effectiveDoubleTapScales,

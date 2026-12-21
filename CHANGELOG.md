@@ -9,6 +9,7 @@
 * The default thumbnail tile of a `.child` item only shows the child: taps select the tile, and the child's focus and semantics stay out of the strip.
 * Escape reaches the app when the gallery has no use for it (no `dismiss`, and the page is not zoomed), so it closes a dialog that holds the gallery.
 * A `loadingBuilder` or `errorBuilder` shows during a Hero flight too, as on the page.
+* With `decodeSizeMultiplier`, a page at a `cover` scale decodes to cover the viewport × the multiplier, so it is as sharp as the multiplier promises. It used to decode to fit in it, and could look soft before any zoom. Such a page takes more memory when the photo and the viewport differ in shape, up to the photo's own size; lower the multiplier to compensate.
 
 ### Bug fixes
 

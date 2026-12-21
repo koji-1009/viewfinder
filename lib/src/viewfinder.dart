@@ -14,6 +14,7 @@ import 'package:viewfinder/src/internal/captured_scope.dart';
 import 'package:viewfinder/src/internal/chrome_fade.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/content_provider.dart';
+import 'package:viewfinder/src/internal/cover_resize_image.dart';
 import 'package:viewfinder/src/internal/dismissible.dart';
 import 'package:viewfinder/src/internal/gallery_internals.dart';
 import 'package:viewfinder/src/internal/gallery_layout.dart';
@@ -551,12 +552,13 @@ class Viewfinder extends StatefulWidget {
   /// [ViewfinderMouseWheelBehavior.zoom].
   final ViewfinderMouseWheelBehavior mouseWheelBehavior;
 
-  /// When non-null, every image-backed page's provider is wrapped in
-  /// a [ResizeImage] targeting the viewport size × this multiplier
-  /// (in physical pixels), capping decode memory for large sources.
+  /// When non-null, every image-backed page's photo decodes for the
+  /// viewport size × this multiplier (in physical pixels), capping
+  /// decode memory for large sources: at the largest size that fits in
+  /// it, or, under a `cover` initial scale, the smallest that covers it.
   /// `1.0` decodes at viewport size — cheapest, but zooming past 1×
-  /// runs out of pixels; `2.0`–`3.0` keeps zoom headroom. Upscaling
-  /// is never forced ([ResizeImagePolicy.fit]). Adjacent-page
+  /// runs out of pixels; `2.0`–`3.0` keeps zoom headroom. The photo
+  /// never decodes above its own size. Adjacent-page
   /// precaching uses the same target so cache keys match. `null`
   /// (default) decodes at the source's native resolution.
   final double? decodeSizeMultiplier;
@@ -1162,20 +1164,35 @@ class _ViewfinderState extends State<Viewfinder> {
   // through is cheap because the builder returns a config object.
   ViewfinderItem _itemAt(int index) => widget.itemBuilder(context, index);
 
-  /// Wraps [provider] in a [ResizeImage] targeting the viewport ×
+  /// Wraps [provider] to decode at a size for the viewport ×
   /// [Viewfinder.decodeSizeMultiplier] when the knob is set. The same
   /// wrapping runs for display and precache so cache keys match.
-  ImageProvider _decodeWrapped(ImageProvider provider) {
+  ///
+  /// Under a cover [initialScale] the photo overflows the viewport, so
+  /// it decodes to cover that target rather than to fit in it.
+  ImageProvider _decodeWrapped(
+    ImageProvider provider,
+    ViewfinderInitialScale initialScale,
+  ) {
     final m = widget.decodeSizeMultiplier;
     if (m == null) return provider;
     final size = MediaQuery.sizeOf(context);
     if (size.isEmpty) return provider;
-    // Logical pixels: the image configuration's device pixel ratio
-    // turns them into the decode size. A dimension rounding to 0 would
-    // hit the engine's target-size assert; clamp to 1.
+    // A resizing provider cannot wrap another one.
+    final photo = contentProvider(provider);
+    // Logical pixels, here and below: the image configuration's device
+    // pixel ratio turns them into the decode size.
+    if (initialScale.boxFit == .cover) {
+      return CoverResizeImage.box(
+        photo,
+        width: size.width * m,
+        height: size.height * m,
+      );
+    }
+    // A dimension rounding to 0 would hit the engine's target-size
+    // assert; clamp to 1.
     return ResizeImage(
-      // A ResizeImage cannot wrap another one.
-      contentProvider(provider),
+      photo,
       width: math.max(1, (size.width * m).round()),
       height: math.max(1, (size.height * m).round()),
       policy: .fit,
@@ -1196,9 +1213,10 @@ class _ViewfinderState extends State<Viewfinder> {
         if (_itemAt(effective) case ViewfinderImageItem(
           :final image,
           :final errorBuilder,
+          :final initialScale,
         )) {
           precacheImage(
-            _decodeWrapped(image),
+            _decodeWrapped(image, initialScale ?? widget.defaultInitialScale),
             context,
             // The page shows its own error widget: as with an [Image] that
             // has an errorBuilder, nothing is reported.
