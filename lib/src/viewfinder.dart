@@ -13,6 +13,7 @@ import 'package:viewfinder/src/initial_scale.dart';
 import 'package:viewfinder/src/internal/captured_scope.dart';
 import 'package:viewfinder/src/internal/chrome_fade.dart';
 import 'package:viewfinder/src/internal/colors.dart' as colors;
+import 'package:viewfinder/src/internal/content_provider.dart';
 import 'package:viewfinder/src/internal/dismissible.dart';
 import 'package:viewfinder/src/internal/gallery_internals.dart';
 import 'package:viewfinder/src/internal/gallery_layout.dart';
@@ -1011,6 +1012,15 @@ class _ViewfinderState extends State<Viewfinder> {
     _pageController = PageController(initialPage: _currentRawIndex);
     _controller._attach(this);
     _attachSystemUi();
+    // The pager may start on a page it restored itself (restorationId, a
+    // PageStorageKey), and reports no page change for it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pageController.hasClients) return;
+      final restored = _pageController.page?.round();
+      if (restored != null && restored != _currentRawIndex) {
+        _onPageChanged(restored);
+      }
+    }, debugLabel: 'Viewfinder.adoptRestoredPage');
   }
 
   @override
@@ -1164,7 +1174,8 @@ class _ViewfinderState extends State<Viewfinder> {
     // turns them into the decode size. A dimension rounding to 0 would
     // hit the engine's target-size assert; clamp to 1.
     return ResizeImage(
-      provider,
+      // A ResizeImage cannot wrap another one.
+      contentProvider(provider),
       width: math.max(1, (size.width * m).round()),
       height: math.max(1, (size.height * m).round()),
       policy: .fit,
@@ -1182,8 +1193,17 @@ class _ViewfinderState extends State<Viewfinder> {
         } else if (i < 0 || i >= widget.itemCount) {
           continue;
         }
-        if (_itemAt(effective) case ViewfinderImageItem(:final image)) {
-          precacheImage(_decodeWrapped(image), context);
+        if (_itemAt(effective) case ViewfinderImageItem(
+          :final image,
+          :final errorBuilder,
+        )) {
+          precacheImage(
+            _decodeWrapped(image),
+            context,
+            // The page shows its own error widget: as with an [Image] that
+            // has an errorBuilder, nothing is reported.
+            onError: errorBuilder == null ? null : (_, _) {},
+          );
         }
       }
     }
@@ -1251,9 +1271,11 @@ class _ViewfinderState extends State<Viewfinder> {
       logical,
       _imageControllers[rawIndex]?.scaleState ?? .initial,
     );
-    // A fast scrub crosses many pages; precaching around each would
-    // decode images nobody stops on. _settleScrub precaches instead.
-    if (_scrub == null) _precacheAround(logical);
+    // A fast scrub, or an animated turn to a far page, crosses many
+    // pages; precaching around each would decode images nobody stops on.
+    // _settleScrub precaches instead, and the turn does on its target.
+    final passing = _navTargetRaw != null && _navTargetRaw != rawIndex;
+    if (_scrub == null && !passing) _precacheAround(logical);
     _pruneLoopControllers();
     _chrome?.bumpAutoHide();
   }
@@ -1357,7 +1379,12 @@ class _ViewfinderState extends State<Viewfinder> {
             // A newer turn may have re-targeted; only the latest
             // flight's completion clears the base.
             if (gen == _navGen) {
+              final stoppedShort =
+                  _navTargetRaw != null && _navTargetRaw != _currentRawIndex;
               _navTargetRaw = null;
+              // A finger caught the pager on the way: the page it rests on
+              // has not been precached around.
+              if (stoppedShort && mounted) _precacheAround(_currentIndex);
             }
           });
     }
@@ -1553,10 +1580,26 @@ class _ViewfinderState extends State<Viewfinder> {
   Future<void> _dismiss() async {
     final dismiss = widget.dismiss;
     if (dismiss == null) return;
-    if (dismiss.confirmDismiss case final confirm?) {
-      if (!(await confirm() ?? false) || !mounted) return;
+    if (dismiss.confirmDismiss != null) {
+      if (!await _confirmDismiss() || !mounted) return;
     }
     dismiss.onDismiss();
+  }
+
+  bool _confirming = false;
+
+  /// Asks [ViewfinderDismiss.confirmDismiss]. A second dismissal while
+  /// the app still decides on the first is declined.
+  Future<bool> _confirmDismiss() async {
+    final confirm = widget.dismiss?.confirmDismiss;
+    if (confirm == null) return true;
+    if (_confirming) return false;
+    _confirming = true;
+    try {
+      return await confirm() ?? false;
+    } finally {
+      _confirming = false;
+    }
   }
 
   /// Whether the pager's visual order is flipped relative to logical
@@ -1654,7 +1697,11 @@ class _ViewfinderState extends State<Viewfinder> {
           _goTo(_navBaseIndex - 1),
       const SingleActivator(LogicalKeyboardKey.pageDown): () =>
           _goTo(_navBaseIndex + 1),
-      const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
+      // Bound only while it does something: a bound key is consumed, and
+      // the route's own Escape (a dialog's) must get it otherwise.
+      if (widget.dismiss != null ||
+          _imageControllers[_currentRawIndex]?.scaleState == .zoomed)
+        const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
     };
   }
 
@@ -1684,7 +1731,14 @@ class _ViewfinderState extends State<Viewfinder> {
       restorationId: widget.restorationId,
       physics: swipeLocked || _wheelSettling
           ? const NeverScrollableScrollPhysics()
-          : widget.scrollPhysics ?? const PageScrollPhysics(),
+          : widget.scrollPhysics ??
+                // A pager of one page has nothing to scroll, and would not
+                // take the pull that dismissOnOverscroll waits for.
+                (widget.dismissOnOverscroll
+                    ? const PageScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      )
+                    : const PageScrollPhysics()),
       itemBuilder: (context, rawIndex) {
         final logical = _logicalFor(rawIndex);
         final imageController = _imageControllerFor(rawIndex);
@@ -1781,6 +1835,7 @@ class _ViewfinderState extends State<Viewfinder> {
         when dismiss.slideType == .onlyImage) {
       pager = ViewfinderDismissible(
         config: dismiss,
+        confirm: _confirmDismiss,
         enabled: !swipeLocked,
         child: pager,
       );
@@ -1836,9 +1891,10 @@ class _ViewfinderState extends State<Viewfinder> {
     // Above the pager, the overlays and the bar: everything the gallery
     // builds reads its state from here.
     body = GalleryInternalsScope(
-      // For the built-in strip only. Equal from build to build until
-      // the items change (method tear-offs of one object are equal).
+      // For the built-in strip only. Equal from build to build until the
+      // app rebuilds the gallery, when the items may have changed.
       internals: GalleryInternals(
+        gallery: widget,
         itemBuilder: widget.itemBuilder,
         beginScrub: _beginScrub,
       ),
@@ -1863,6 +1919,7 @@ class _ViewfinderState extends State<Viewfinder> {
         when dismiss.slideType == .wholePage) {
       body = ViewfinderDismissible(
         config: dismiss,
+        confirm: _confirmDismiss,
         enabled: !swipeLocked,
         child: body,
       );

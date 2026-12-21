@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/dismiss.dart';
@@ -47,11 +49,16 @@ class ViewfinderDismissible extends StatefulWidget {
   const ViewfinderDismissible({
     super.key,
     required this.config,
+    this.confirm,
     required this.enabled,
     required this.child,
   });
 
   final ViewfinderDismiss config;
+
+  /// Asks [ViewfinderDismiss.confirmDismiss] in its place. The gallery's,
+  /// so that the app is asked once at a time however the user dismisses.
+  final Future<bool?> Function()? confirm;
   final bool enabled;
   final Widget child;
 
@@ -152,7 +159,15 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
 
   void _handleDragUpdate(DragUpdateDetails d) {
     if (!_acceptsDelta(d.delta.dy)) return;
-    setState(() => _dragOffset += d.delta.dy);
+    // One event can go back past the start of a one-way drag.
+    final next = _dragOffset + d.delta.dy;
+    setState(
+      () => _dragOffset = switch (widget.config.direction) {
+        .vertical => next,
+        .down => math.max(0, next),
+        .up => math.min(0, next),
+      },
+    );
     _reportProgress();
   }
 
@@ -169,7 +184,7 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
     final config = widget.config;
     var confirmed = true;
     if (config.confirmDismiss case final confirm?) {
-      confirmed = await confirm() ?? false;
+      confirmed = await (widget.confirm ?? confirm)() ?? false;
       if (!mounted) return;
     }
     if (confirmed) {

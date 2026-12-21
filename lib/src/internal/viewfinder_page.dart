@@ -15,8 +15,8 @@ import 'package:viewfinder/src/pan_gate.dart';
 /// Translates a [ViewfinderItem] (image-backed or child-backed) into a
 /// matching [ViewfinderImage] / [ViewfinderImage.child], threading the
 /// per-gallery defaults, the per-page transform [controller], the
-/// edge-handoff [panGate], and (only for the currently visible page)
-/// the per-item Hero, and wraps the viewer in the item's
+/// edge-handoff [panGate], and the per-item Hero (which flies only from
+/// the currently visible page), and wraps the viewer in the item's
 /// [ViewfinderItem.pageFrameBuilder]. Internal — driven by
 /// `Viewfinder.build`.
 class ViewfinderPage extends StatefulWidget {
@@ -86,10 +86,7 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     final effectiveMax = item.maxScale ?? widget.defaultMaxScale;
     final effectiveDoubleTapScales =
         item.doubleTapScales ?? widget.doubleTapScales;
-    // Only the currently-visible page carries a Hero. PageView pre-builds
-    // neighbors (especially with allowImplicitScrolling), and if those
-    // carried Heroes too, every adjacent-grid thumbnail would fly on pop.
-    final hero = widget.isCurrent ? item.hero : null;
+    final hero = item.hero;
 
     Widget page = switch (item) {
       final ViewfinderImageItem item => ViewfinderImage(
@@ -141,7 +138,15 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
       ),
     };
 
-    final viewer = KeyedSubtree(key: _viewerKey, child: page);
+    // Only the currently-visible page's Hero flies. PageView pre-builds
+    // neighbors (especially with allowImplicitScrolling), and if those
+    // flew too, every adjacent-grid thumbnail would fly on pop. Turned
+    // off rather than left out: wrapping the content in a Hero, or
+    // unwrapping it, would rebuild the content's state.
+    final viewer = KeyedSubtree(
+      key: _viewerKey,
+      child: HeroMode(enabled: hero == null || widget.isCurrent, child: page),
+    );
     page = viewer;
     if (item.pageFrameBuilder case final frameBuilder?) {
       // The frame's own state follows the content, not the slot: a

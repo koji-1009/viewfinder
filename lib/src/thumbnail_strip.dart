@@ -255,6 +255,17 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
     return false;
   }
 
+  /// Keeps the chrome up while the user browses the free strip, as a
+  /// scrub does through the gallery.
+  bool _onFreeScroll(ScrollUpdateNotification notification) {
+    if (notification.depth == 0 &&
+        _scrollController.position.userScrollDirection !=
+            ScrollDirection.idle) {
+      _gallery.chromeController?.bumpAutoHide();
+    }
+    return false;
+  }
+
   void _endScrub(GalleryScrub scrub, ScrollMetrics metrics) {
     _scrub = null;
     if (scrub.isActive) {
@@ -363,7 +374,10 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
         ),
       );
     } else {
-      strip = list(cfg.padding);
+      strip = NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onFreeScroll,
+        child: list(cfg.padding),
+      );
     }
 
     final crossExtent = cfg.crossExtentAt(_position);
@@ -477,7 +491,13 @@ class _StripScrollPosition extends ScrollPositionWithSingleContext {
     required this.strip,
   }) : // The list's viewport lays its slivers out from the pixels before
        // it applies the content dimensions; start at the scroll origin.
-       super(initialPixels: 0, oldPosition: oldPosition) {
+       // The offset is not kept: every strip starts centred, and it would
+       // land in the PageStorage slot of the gallery's pager.
+       super(
+         initialPixels: 0,
+         keepScrollOffset: false,
+         oldPosition: oldPosition,
+       ) {
     // The Scrollable makes a new position when its dependencies change;
     // it carries on from the old one.
     if (oldPosition case final _StripScrollPosition old) {
@@ -572,7 +592,11 @@ class _DefaultThumbnailTile extends StatelessWidget {
           image: thumbImage ?? image,
           errorBuilder: config.errorBuilder,
         ),
-      ViewfinderChildItem(:final child) => child,
+      // A tile shows the child; it is not a second place to use it. A
+      // button in it would take the tap that selects the tile.
+      ViewfinderChildItem(:final child) => ExcludeFocus(
+        child: ExcludeSemantics(child: IgnorePointer(child: child)),
+      ),
     };
     // The single sizer for the tile — both branches and the border /
     // clip inherit its tight constraints.

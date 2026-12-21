@@ -11,7 +11,7 @@ The hosted build is deployed automatically from `main` to GitHub Pages by
 
 ## Scenarios
 
-The home screen lists five scenarios, each a separate route with an in-app
+The home screen lists six scenarios, each a separate route with an in-app
 description of what to try:
 
 * **Gallery** — a responsive grid that opens a full-screen `Viewfinder` with a
@@ -24,6 +24,7 @@ asserts).
 * **Embedded zoom** — `ViewfinderImage` inline in a scrollable article, plus
 `ViewfinderImage.child` zooming a non-image widget via `contentKey`.
 * **Rotation playground** — `rotateEnabled: true` with a rotation slider (mouse and web trackpads have no rotate gesture) and a reset button.
+* **Content warning** — `pageFrameBuilder`: a blurred barrier over sensitive photos and a caption that does not zoom, plus blurred thumbnail tiles.
 
 Images come from picsum.photos (CORS-safe) via `TaroImage`, which caches bytes
 on disk so thumbnail and full-screen decodes share one HTTP fetch.

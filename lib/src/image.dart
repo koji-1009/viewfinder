@@ -263,12 +263,12 @@ sealed class ViewfinderImage extends StatefulWidget {
 
   /// Post-release fling drag coefficient. Default
   /// [kViewfinderDefaultFlingDrag] = `0.0000135` is tuned for a smooth,
-  /// gradual deceleration on a zoomed photo. Higher values decelerate
-  /// more quickly (e.g. `0.135` for an iOS-scroll-style snap, `0.015`
-  /// for an Android-scroll-style snap).
+  /// gradual deceleration on a zoomed photo. It is the fraction of the
+  /// velocity kept per second, so higher values glide longer (e.g.
+  /// `0.015`, or `0.135` for a glide as long as an iOS scroll's).
   final double interactionEndFrictionCoefficient;
 
-  /// Semantic label used by screen readers when this image is image-backed.
+  /// Semantic label used by screen readers.
   final String? semanticLabel;
 
   /// When `true` (default), pulling a zoomed image past its boundary
@@ -613,13 +613,20 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
   /// `1.0` always lands back exactly), otherwise scales around [focal].
   Matrix4 _matrixForAbsScale(double clamped, Offset focal) {
     if ((clamped - _baseScale).abs() < 0.001) return _initialMatrix();
+    // From where the content is now, so what is under [focal] stays there
+    // and a rotation is kept. A degenerate matrix (possible via
+    // jumpToTransform) has nothing to keep.
+    final current = _transformation.value;
+    final scale = xyScale(current);
+    final target = scale.isFinite && scale > 0
+        ? scaleAroundFocal(
+            focal: focal,
+            scale: clamped / scale,
+          ).multiplied(current)
+        : scaleAroundFocal(focal: focal, scale: clamped);
     // A focal near the content's edge, or outside the viewport, would
     // uncover what lies past it: land where a pan would settle instead.
-    return clampToViewport(
-      scaleAroundFocal(focal: focal, scale: clamped),
-      _viewportSize,
-      _transformation.contentRect,
-    );
+    return clampToViewport(target, _viewportSize, _transformation.contentRect);
   }
 
   void _handleDoubleTap() {
@@ -847,6 +854,8 @@ class _ImageBody extends StatelessWidget {
         if (hero.thumbnailFit case final thumbnailFit?) {
           return HeroCrossFitShuttle(
             image: spec.image,
+            thumb: spec.thumbImage,
+            errorBuilder: spec.errorBuilder,
             viewerFit: spec.initialScale.boxFit,
             thumbnailFit: thumbnailFit,
             animation: animation,
@@ -854,10 +863,17 @@ class _ImageBody extends StatelessWidget {
             filterQuality: spec.filterQuality,
           );
         }
-        return Image(
+        return _ImageWithOptionalThumb(
           image: spec.image,
-          fit: spec.initialScale.boxFit,
+          thumb: spec.thumbImage,
+          boundsPan: false,
+          boxFit: spec.initialScale.boxFit,
           filterQuality: spec.filterQuality,
+          loadingBuilder: spec.loadingBuilder,
+          errorBuilder: spec.errorBuilder,
+          thumbCrossFadeDuration: spec.thumbCrossFadeDuration,
+          thumbCrossFadeCurve: spec.thumbCrossFadeCurve,
+          semanticLabel: null,
           gaplessPlayback: true,
         );
       };
@@ -918,6 +934,11 @@ class _ImageBody extends StatelessWidget {
           semanticLabel: spec.semanticLabel,
           gaplessPlayback: gaplessPlayback,
         ),
+      ViewfinderChildImage(:final child, :final semanticLabel?) => Semantics(
+        container: true,
+        label: semanticLabel,
+        child: child,
+      ),
       ViewfinderChildImage(:final child) => child,
     };
 
@@ -991,7 +1012,7 @@ class _ImageBody extends StatelessWidget {
   }
 }
 
-class _ImageWithOptionalThumb extends StatelessWidget {
+class _ImageWithOptionalThumb extends StatefulWidget {
   const _ImageWithOptionalThumb({
     required this.image,
     required this.thumb,
@@ -1022,11 +1043,48 @@ class _ImageWithOptionalThumb extends StatelessWidget {
   final bool gaplessPlayback;
 
   @override
+  State<_ImageWithOptionalThumb> createState() =>
+      _ImageWithOptionalThumbState();
+}
+
+class _ImageWithOptionalThumbState extends State<_ImageWithOptionalThumb> {
+  /// The thumb's opacity: 0 while the photo, faded in, covers it. The
+  /// thumb may have another shape, and must not show around the photo or
+  /// through it. An animation, not state: the photo's fade reports from
+  /// builds too.
+  final _thumbOpacity = ProxyAnimation(kAlwaysCompleteAnimation);
+  bool _covered = false;
+
+  /// Whether the thumb showed while the photo loaded, so that the photo
+  /// fades in — also when the loadingBuilder had its place until then.
+  bool _awaited = false;
+
+  void _setCovered(bool covered) {
+    _covered = covered;
+    if (covered) _awaited = false;
+    _thumbOpacity.parent = covered
+        ? kAlwaysDismissedAnimation
+        : kAlwaysCompleteAnimation;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final _ImageWithOptionalThumb(
+      :image,
+      :thumb,
+      :boundsPan,
+      :boxFit,
+      :filterQuality,
+      :loadingBuilder,
+      :errorBuilder,
+      :thumbCrossFadeDuration,
+      :thumbCrossFadeCurve,
+      :semanticLabel,
+      :gaplessPlayback,
+    ) = widget;
     // Parent (`ZoomableViewport`) wraps us in a tight-sized `SizedBox`,
     // so `Image.fit` already lays out against the viewport — no
     // `LayoutBuilder` / explicit width/height needed here.
-    final errorBuilder = this.errorBuilder;
     Widget img = Image(
       image: image,
       fit: boxFit,
@@ -1045,11 +1103,14 @@ class _ImageWithOptionalThumb extends StatelessWidget {
           : (context, child, frame, wasSyncLoaded) {
               if (boundsPan) child = ViewportImage(child: child);
               if (thumb == null) return child;
+              if (frame == null && !_covered) _awaited = true;
               return _MainImageFade(
                 hasFrame: frame != null,
+                fadeIn: _awaited,
                 gaplessPlayback: gaplessPlayback,
                 duration: thumbCrossFadeDuration,
                 curve: thumbCrossFadeCurve,
+                onCovered: _setCovered,
                 child: child,
               );
             },
@@ -1058,16 +1119,19 @@ class _ImageWithOptionalThumb extends StatelessWidget {
       img = Stack(
         fit: .expand,
         children: [
-          Image(
-            image: t,
-            fit: boxFit,
-            filterQuality: .low,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            frameBuilder: boundsPan
-                ? (_, child, _, _) =>
-                      ViewportImage(placeholder: true, child: child)
-                : null,
+          FadeTransition(
+            opacity: _thumbOpacity,
+            child: Image(
+              image: t,
+              fit: boxFit,
+              filterQuality: .low,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              frameBuilder: boundsPan
+                  ? (_, child, _, _) =>
+                        ViewportImage(placeholder: true, child: child)
+                  : null,
+            ),
           ),
           img,
         ],
@@ -1090,16 +1154,25 @@ class _ImageWithOptionalThumb extends StatelessWidget {
 class _MainImageFade extends StatefulWidget {
   const _MainImageFade({
     required this.hasFrame,
+    required this.fadeIn,
     required this.gaplessPlayback,
     required this.duration,
     required this.curve,
+    required this.onCovered,
     required this.child,
   });
 
   final bool hasFrame;
+
+  /// Whether an image that has a frame at the first build fades in too.
+  final bool fadeIn;
   final bool gaplessPlayback;
   final Duration duration;
   final Curve curve;
+
+  /// Told `true` once the image has faded in, and `false` when it no
+  /// longer shows.
+  final ValueChanged<bool> onCovered;
   final Widget child;
 
   @override
@@ -1107,12 +1180,47 @@ class _MainImageFade extends StatefulWidget {
 }
 
 class _MainImageFadeState extends State<_MainImageFade> {
-  late bool _revealed = widget.hasFrame;
+  late bool _revealed = widget.hasFrame && !widget.fadeIn;
+
+  /// Whether the fade-in is over. An image loaded by its first build
+  /// shows without one.
+  late bool _covers = _revealed;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onCovered(_covers);
+    if (widget.hasFrame && !_revealed) {
+      // The fade starts from a transparent first build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _revealed = widget.hasFrame);
+      }, debugLabel: 'ViewfinderImage.fadeIn');
+    }
+  }
 
   @override
   void didUpdateWidget(covariant _MainImageFade oldWidget) {
     super.didUpdateWidget(oldWidget);
     _revealed = widget.hasFrame || (_revealed && widget.gaplessPlayback);
+    if (!_revealed) _setCovers(false);
+  }
+
+  void _setCovers(bool covers) {
+    _covers = covers;
+    widget.onCovered(covers);
+  }
+
+  // The loading or error widget took the image's place.
+  @override
+  void deactivate() {
+    widget.onCovered(false);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    widget.onCovered(_covers);
   }
 
   @override
@@ -1121,6 +1229,7 @@ class _MainImageFadeState extends State<_MainImageFade> {
       opacity: _revealed ? 1.0 : 0.0,
       duration: widget.duration,
       curve: widget.curve,
+      onEnd: () => _setCovers(_revealed),
       child: widget.child,
     );
   }
@@ -1303,7 +1412,9 @@ class ViewfinderImageController extends ChangeNotifier {
 
   /// Animate to a specific scale — relative to the initial baseline,
   /// like [scale] — optionally around a focal point (defaults to the
-  /// viewport center). The target lands where a pan would settle: a
+  /// viewport center): what is under it stays there, and a rotation is
+  /// kept. `1.0` goes back to the initial transform, as [reset] does.
+  /// The target lands where a pan would settle: a
   /// [focal] near the content's edge, or outside the viewport, does not
   /// uncover what lies past it — the letterbox, under
   /// [ViewfinderPanBoundary.image].

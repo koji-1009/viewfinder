@@ -19,9 +19,8 @@ export 'package:viewfinder/src/internal/viewport_controller.dart';
 /// per second, so smaller means more aggressive deceleration.
 ///
 /// Exposed through [ZoomableViewport.interactionEndFrictionCoefficient].
-/// Callers that prefer a snappier feel can override with a higher
-/// value (e.g. `0.135` for iOS-scroll-style, `0.015` for
-/// Android-scroll-style deceleration).
+/// Callers that prefer a longer glide can override with a higher value
+/// (e.g. `0.015`, or `0.135` for a glide as long as an iOS scroll's).
 const double kViewfinderDefaultFlingDrag = 0.0000135;
 
 /// Continuous double-tap-drag zoom sensitivity: pixels of vertical drag
@@ -104,8 +103,8 @@ class ZoomableViewport extends StatefulWidget {
   final bool doubleTapDragZoom;
 
   /// Drag coefficient passed to [FrictionSimulation] for the
-  /// post-release fling animation. Higher values decelerate more
-  /// quickly. See [kViewfinderDefaultFlingDrag] for the default.
+  /// post-release fling animation. Higher values glide longer. See
+  /// [kViewfinderDefaultFlingDrag] for the default.
   final double interactionEndFrictionCoefficient;
 
   /// Whether scroll-style input — mouse wheel and trackpad two-finger
@@ -267,8 +266,9 @@ class _ZoomableViewportState extends State<ZoomableViewport>
     _inGesture = false;
     _controller.endInteraction();
     widget.onScaleEnd?.call(d);
-    final v = d.velocity.pixelsPerSecond;
-    final scaleV = d.scaleVelocity;
+    // What the gesture could not do, its release does not go on doing.
+    final v = widget.panEnabled ? d.velocity.pixelsPerSecond : Offset.zero;
+    final scaleV = widget.scaleEnabled ? d.scaleVelocity : 0.0;
     final m = _controller.value;
 
     // What the release leaves past the bounds — the elastic give of a

@@ -27,7 +27,7 @@ ViewfinderItem(
 )
 ```
 
-With `useLogicalSize: true`, `width` / `height` are logical pixels and the image's device pixel ratio turns them into the decode size, as `decodeSizeMultiplier` does; without it they are physical pixels.
+With `useLogicalSize: true`, `width` / `height` are logical pixels and the image's device pixel ratio turns them into the decode size, as `decodeSizeMultiplier` does; without it they are physical pixels. With `decodeSizeMultiplier` set, the gallery's size replaces an item's own `ResizeImage`.
 
 Other levers for very large galleries: `precacheAdjacent: 0` disables warm-up decodes entirely, and `allowImplicitScrolling: false` stops `PageView` from keeping neighbor pages built. The defaults (`1` / `true`) hold up to three decoded full-size neighbors alive around the current page — multiply that by your source resolution to estimate peak decode memory.
 

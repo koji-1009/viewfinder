@@ -5,6 +5,30 @@
 ### Behaviour changes
 
 * The default thumbnail tile shows an item's `thumbImage` when it has one, instead of loading the full `image` for the strip. A `thumbImage` smaller than the tile looks soft there; for the earlier look, build a `ViewfinderThumbnails.custom` tile from `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` with the full image.
+* A double-tap, `animateToScale` and `jumpToScale` zoom from where the photo is: what is under the finger or the `focal` stays there, and a rotation is kept. They used to start over from the photo's unpanned, upright position. Without a `focal`, the centre of the view stays, not the centre of the photo.
+* The default thumbnail tile of a `.child` item only shows the child: taps select the tile, and the child's focus and semantics stay out of the strip.
+* Escape reaches the app when the gallery has no use for it (no `dismiss`, and the page is not zoomed), so it closes a dialog that holds the gallery.
+* A `loadingBuilder` or `errorBuilder` shows during a Hero flight too, as on the page.
+
+### Bug fixes
+
+* `thumbImage` no longer stays visible around, or through, the loaded photo when the two differ in shape or the photo is transparent.
+* The cross-fade from `thumbImage` also runs with a `loadingBuilder` that replaces its child.
+* A Hero flight shows the `thumbImage` while the photo loads, and no longer reports the error of a photo that has an `errorBuilder`.
+* A page whose item has a `hero` keeps its state when it becomes, or stops being, the current page, so `keepAlivePages` works for it.
+* `ViewfinderController.animateTo` and a tap on a thumbnail precache around the page they turn to, not around every page they pass.
+* A neighbour page that fails to precache is no longer reported to `FlutterError.onError` when its item has an `errorBuilder`.
+* An item whose `image` is a `ResizeImage` no longer fails in debug builds with `decodeSizeMultiplier` set.
+* A `ViewfinderThumbnailStrip` in a const `ViewfinderBar` or overlay follows changed items when `itemBuilder` is the same function.
+* The chrome no longer hides while the user scrolls the thumbnail strip.
+* The gallery follows the page its pager restores (`restorationId`, `PageStorageKey`): the controller, the indicator and the swipe lock used to stay on the initial page. `onPageChanged` fires for it.
+* With a `PageStorageKey` on the gallery, the thumbnail strip no longer overwrites the saved page.
+* `dismissOnOverscroll` works for a gallery of one page, `Viewfinder.single` included.
+* A second dismissal while `confirmDismiss` still decides no longer asks again, nor calls `onDismiss` twice.
+* A drag-to-dismiss limited to `.up` or `.down` no longer passes its start when one pointer event moves further back than the drag so far.
+* `panEnabled: false` and `scaleEnabled: false` also stop the fling on release.
+* `semanticLabel` applies to `.child` pages.
+* The documentation of `interactionEndFrictionCoefficient` had its direction backwards: higher values glide longer.
 
 ## 1.3.0
 

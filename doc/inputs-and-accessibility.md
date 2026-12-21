@@ -7,7 +7,7 @@
 * **Trackpad pinch (macOS)** — wired in.
 * **Mouse drag on web/desktop** — swipes pages out of the box (`swipeDragDevices` includes mouse).
 * **Mouse right-click / long-press** — `onSecondaryTapUp` / `onLongPress` hooks for context menus and save/share actions.
-* **Hardware keyboard** — Arrow keys move to the page visually in that direction (RTL / `reverse`-aware; Up/Down for vertical pagers), PageUp/Down move in logical order, Escape is two-stage: first press resets zoom on a zoomed photo, second press pops / dismisses. Android back behaves the same.
+* **Hardware keyboard** — Arrow keys move to the page visually in that direction (RTL / `reverse`-aware; Up/Down for vertical pagers), PageUp/Down move in logical order, Escape is two-stage: first press resets zoom on a zoomed photo, second press dismisses, or, without `dismiss`, goes on to the app. Android back behaves the same.
 
 ## Accessibility
 
