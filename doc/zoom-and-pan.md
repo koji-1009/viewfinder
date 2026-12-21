@@ -47,4 +47,6 @@ All scale knobs are **relative to the initial scale** — `1.0` always means "ex
 | `loadingBuilder` / `errorBuilder`       | —          | Forwarded straight to `Image()`.                                                                     |
 | `filterQuality`                         | `medium`   | Image filter quality.                                                                                |
 
+In a gallery, the default thumbnail tile shows an item's `thumbImage` too: see [Thumbnail strip](gallery.md#thumbnail-strip).
+
 For decode size, memory and network caching, see [Images and memory](images-and-memory.md).

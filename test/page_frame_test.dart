@@ -1449,6 +1449,62 @@ void main() {
       expect(tile.unselectedOpacity, 0.3);
     });
 
+    testWidgets("the default tile shows the item's thumbImage, or its image "
+        'without one', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 2,
+            thumbnails: const ViewfinderThumbnails(),
+            itemBuilder: (_, i) => ViewfinderItem(
+              image: memoryImage('full-$i'),
+              thumbImage: i == 0 ? memoryImage('thumb-0') : null,
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      ImageProvider shownIn(int index) {
+        final image = tester.widget<Image>(
+          find.descendant(of: tileOf(index), matching: find.byType(Image)),
+        );
+        return (image.image as CoverResizeImage).imageProvider;
+      }
+
+      expect(shownIn(0), memoryImage('thumb-0'));
+      expect(shownIn(1), memoryImage('full-1'));
+    });
+
+    testWidgets('a failed thumbImage shows the errorBuilder in the default '
+        'tile, not the full image', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Viewfinder(
+            itemCount: 1,
+            thumbnails: ViewfinderThumbnails(
+              errorBuilder: (_, _, _) => const SizedBox(key: Key('error')),
+            ),
+            itemBuilder: (_, _) => ViewfinderItem(
+              image: memoryImage('full'),
+              thumbImage: const _FailingLoadImage(),
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(
+        find.descendant(
+          of: tileOf(0),
+          matching: find.byKey(const Key('error')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tileOf(0), matching: find.byType(RawImage)),
+        findsNothing,
+      );
+    });
+
     testWidgets('a child item keeps drawing its child in the default tile', (
       tester,
     ) async {

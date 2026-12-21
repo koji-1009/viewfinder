@@ -85,6 +85,8 @@ Viewfinder(
 )
 ```
 
+The default tile shows the item's `thumbImage` when it has one, and its `image` otherwise, so with a `thumbImage` the strip does not load the full photo. A `thumbImage` smaller than the tile looks soft there; to show the full photo instead, build a `.custom` tile around `ViewfinderThumbnailImage(image: photos[i])`.
+
 The default tile is `ViewfinderThumbnailTile` (unselected opacity, selection border, clip) around `ViewfinderThumbnailImage` (decoded for the tile's size, cover fit). Build a `.custom` tile from them to keep the default look around other content:
 
 ```dart
