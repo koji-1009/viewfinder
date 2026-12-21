@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Behaviour changes
+
+* The default thumbnail tile shows an item's `thumbImage` when it has one, instead of loading the full `image` for the strip. A `thumbImage` smaller than the tile looks soft there; for the earlier look, build a `ViewfinderThumbnails.custom` tile from `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` with the full image.
+
 ## 1.3.0
 
 ### API additions

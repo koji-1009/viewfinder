@@ -565,10 +565,13 @@ class _DefaultThumbnailTile extends StatelessWidget {
     // The image decodes for the tile's own size × DPR, not the source
     // resolution. The main viewer's decode size is left alone.
     final content = switch (item) {
-      ViewfinderImageItem(:final image) => ViewfinderThumbnailImage(
-        image: image,
-        errorBuilder: config.errorBuilder,
-      ),
+      // A failed thumbImage shows the error widget: falling back to the
+      // image would load the full photo the thumbImage is there to spare.
+      ViewfinderImageItem(:final image, :final thumbImage) =>
+        ViewfinderThumbnailImage(
+          image: thumbImage ?? image,
+          errorBuilder: config.errorBuilder,
+        ),
       ViewfinderChildItem(:final child) => child,
     };
     // The single sizer for the tile — both branches and the border /

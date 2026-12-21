@@ -224,6 +224,11 @@ final class ViewfinderImageItem extends ViewfinderItem {
 
   /// Low-resolution image shown while [image] is still loading.
   /// Cross-faded to the main image as soon as the first frame decodes.
+  ///
+  /// The default tile of the thumbnail strip shows it too, in place of
+  /// [image], so the strip does not load the full photo. If it fails to
+  /// load, the tile shows `ViewfinderThumbnails.errorBuilder`; it does
+  /// not fall back to [image].
   final ImageProvider? thumbImage;
 
   /// Builder rendered while [image] is loading. See [Image.loadingBuilder].
