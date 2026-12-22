@@ -1,44 +1,29 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 ### Behaviour changes
 
-* The default thumbnail tile shows an item's `thumbImage` when it has one, instead of loading the full `image` for the strip. A `thumbImage` smaller than the tile looks soft there; for the earlier look, build a `ViewfinderThumbnails.custom` tile from `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage` with the full image.
-* A double-tap, `animateToScale` and `jumpToScale` zoom from where the photo is: what is under the finger or the `focal` stays there, and a rotation is kept. They used to start over from the photo's unpanned, upright position. Without a `focal`, the centre of the view stays, not the centre of the photo.
-* The default thumbnail tile of a `.child` item only shows the child: taps select the tile, and the child's focus and semantics stay out of the strip.
-* Escape reaches the app when the gallery has no use for it (no `dismiss`, and the page is not zoomed), so it closes a dialog that holds the gallery.
-* With `decodeSizeMultiplier`, a page at a `cover` scale decodes to cover the gallery × the multiplier, so it is as sharp as the multiplier promises. It used to decode to fit in it, and could look soft before any zoom. Such a page takes more memory when the photo and the gallery differ in shape, up to the photo's own size; so does a page whose initial scale has a factor above 1, which now counts too. Lower the multiplier to compensate.
-* `decodeSizeMultiplier` counts from the gallery's own size, not from the window's: a gallery smaller than the window decodes smaller photos.
-* A photo that failed to load as a neighbour is asked for again when the user turns to its page. Only items with a `hero` did so.
+* The default thumbnail tile shows an item's `thumbImage` when it has one, instead of loading the full `image`. To keep showing the full image, build a `ViewfinderThumbnails.custom` tile from `ViewfinderThumbnailTile` and `ViewfinderThumbnailImage`.
+* A double-tap, `animateToScale` and `jumpToScale` keep the photo's current pan and rotation instead of starting over from its initial position. Without a `focal`, they zoom about the centre of the view.
+* `decodeSizeMultiplier` measures from the gallery's own size instead of the window's, and pages at a `cover` scale or with an initial scale factor above 1 decode large enough to stay sharp. Those pages can take more memory; lower the multiplier to compensate.
+* The default thumbnail tile of a `.child` item is display-only: the child no longer takes taps or focus there.
+* Escape reaches the app when the gallery has no `dismiss` and the page is not zoomed.
 
 ### Bug fixes
 
-* `thumbImage` no longer stays visible around, or through, the loaded photo when the two differ in shape or the photo is transparent.
-* The cross-fade from `thumbImage` also runs with a `loadingBuilder` that replaces its child.
-* A Hero flight shows the `thumbImage` while the photo loads, and no longer reports the error of a photo that has an `errorBuilder`.
-* A page whose item has a `hero` keeps its state when it becomes, or stops being, the current page, so `keepAlivePages` works for it.
-* `ViewfinderController.animateTo` and a tap on a thumbnail precache around the page they turn to, not around every page they pass.
-* A neighbour page that fails to precache is no longer reported to `FlutterError.onError` when its item has an `errorBuilder`.
-* An item whose `image` is a `ResizeImage` no longer fails in debug builds with `decodeSizeMultiplier` set.
-* With `decodeSizeMultiplier`, a photo stays on screen while it loads at another size (the device rotates, the `initialScale` changes), and when that load fails. The `loadingBuilder` or `errorBuilder` used to replace it.
-* On the web, a Hero flight with `thumbnailFit` no longer breaks other widgets that show the same image through an HTML element.
-* A `ViewfinderThumbnailStrip` in a const `ViewfinderBar` or overlay follows changed items when `itemBuilder` is the same function.
-* The default thumbnail tile of a `.child` item no longer duplicates the tag of a `Hero` in the child.
-* With `selectOnScroll`, touching the strip while it coasts after another page turn no longer leaves it on the wrong tile, nor stops it from turning pages.
-* The chrome no longer hides while the user scrolls the thumbnail strip.
-* Changing `enableKeyboardShortcuts`, `dismiss` or `chromeController` on an open gallery keeps its page, zoom and state. The initial page used to come back, with the controller still on the old one.
-* After `itemCount` grew, a turn to one of the new pages no longer stops at, or reports, the old last page.
-* A looping gallery under a `PageStorageKey` keeps its page when `itemCount` changes, and one with wheel paging still swipes when that happens during a wheel turn.
-* The gallery follows the page its pager restores (`restorationId`, `PageStorageKey`): the controller, the indicator and the swipe lock used to stay on the initial page. `onPageChanged` fires for it.
-* With a `PageStorageKey` on the gallery, the thumbnail strip no longer overwrites the saved page.
-* `dismissOnOverscroll` works for a gallery of one page, `Viewfinder.single` included.
-* A second dismissal while `confirmDismiss` still decides no longer asks again, nor calls `onDismiss` twice.
-* A dragged gallery always springs back when `onDismiss` leaves it on screen, and when `confirmDismiss` fails. It could stay dragged out.
-* A drag-to-dismiss limited to `.up` or `.down` no longer passes its start when one pointer event moves further back than the drag so far.
+* `thumbImage` no longer shows around or through the loaded photo, cross-fades with a `loadingBuilder` too, and appears in Hero flights while the photo loads.
+* `keepAlivePages` works for items with a `hero`.
+* The controller and indicator follow a page restored through `restorationId` or a `PageStorageKey`, and `onPageChanged` fires for it.
+* The gallery stays on the right page when `itemCount` grows or when `dismiss`, `chromeController` or `enableKeyboardShortcuts` changes.
+* `animateTo` and thumbnail taps no longer load the photos around every page they pass.
+* A photo that failed to load as a neighbour loads again when the user turns to it.
+* With `decodeSizeMultiplier`, a photo stays on screen while it reloads at another size, such as after a device rotation, and `ResizeImage` items no longer fail in debug builds.
+* The thumbnail strip follows changed items inside a const `ViewfinderBar`, and scrolling it no longer hides the chrome.
+* `dismissOnOverscroll` works for a gallery of one page.
+* `confirmDismiss` is asked once at a time, and a dragged gallery always springs back when it stays on screen.
 * `panEnabled: false` and `scaleEnabled: false` also stop the fling on release.
 * `semanticLabel` applies to `.child` pages.
-* The documentation of `interactionEndFrictionCoefficient` had its direction backwards: higher values glide longer.
 
 ## 1.3.0
 
