@@ -215,6 +215,22 @@ void main() {
       expect(c.scale, moreOrLessEquals(2));
       await tester.pumpAndSettle();
     });
+
+    testWidgets('jumpToScale recovers from a transform without a scale', (
+      tester,
+    ) async {
+      final c = await pumpViewer(tester);
+      c
+        ..jumpToTransform(Matrix4.zero())
+        ..jumpToScale(2);
+      const centre = Offset(400, 300);
+      expect(c.scale, moreOrLessEquals(2));
+      expect(
+        MatrixUtils.transformPoint(c.currentTransform, centre),
+        within(distance: 0.5, from: centre),
+      );
+      await tester.pumpAndSettle();
+    });
   });
 
   group('thumbImage under the photo', () {
@@ -298,8 +314,9 @@ void main() {
     for (final thumbnailFit in [null, BoxFit.cover]) {
       Future<GlobalKey<NavigatorState>> push(
         WidgetTester tester,
-        ImageProvider photo,
-      ) async {
+        ImageProvider photo, {
+        ImageProvider thumb = const SolidImage(_red, 40, 40),
+      }) async {
         final navigator = GlobalKey<NavigatorState>();
         await tester.pumpWidget(
           TestApp(
@@ -321,7 +338,7 @@ void main() {
             PageRouteBuilder<void>(
               pageBuilder: (_, _, _) => Viewfinder.single(
                 image: photo,
-                thumbImage: const SolidImage(_red, 40, 40),
+                thumbImage: thumb,
                 hero: ViewfinderHero('p', thumbnailFit: thumbnailFit),
                 errorBuilder: (_, _, _) => const SizedBox(key: Key('error')),
               ),
@@ -355,6 +372,22 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 50));
           expect(find.byKey(const Key('error')), findsWidgets);
+          await tester.pumpAndSettle();
+        });
+        expect(errors, isEmpty);
+      });
+
+      testWidgets('show and report nothing for a failed thumb '
+          '(thumbnailFit: $thumbnailFit)', (tester) async {
+        final errors = await _reportedErrors(() async {
+          final thumb = PendingImage(_red, 40, 40);
+          await push(tester, PendingImage(_blue, 80, 60), thumb: thumb);
+          await tester.pump(const Duration(milliseconds: 50));
+          thumb.fail();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(paintedImages(tester), isEmpty);
+          expect(find.byKey(const Key('error')), findsNothing);
           await tester.pumpAndSettle();
         });
         expect(errors, isEmpty);
