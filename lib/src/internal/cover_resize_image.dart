@@ -6,61 +6,85 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 /// Decodes [imageProvider] at the smallest size that still covers a
-/// [size] × [size] square, keeping the source's aspect ratio, and never
+/// [width] × [height] box, keeping the source's aspect ratio, and never
 /// above the source's own size.
 ///
-/// `ResizeImage` has no such policy: `exact` squashes a non-square photo
-/// into the square before a cover fit crops it, and `fit` decodes its
-/// short side below the square. This keeps the photo's proportions so
+/// `ResizeImage` has no such policy: `exact` squashes a photo of another
+/// shape into the box before a cover fit crops it, and `fit` decodes one
+/// of its sides below the box. This keeps the photo's proportions so
 /// the cover fit crops it undistorted and sharp.
 @immutable
 class CoverResizeImage extends ImageProvider<CoverResizeImageKey> {
   /// Creates a provider decoding [imageProvider] to cover a square of
   /// [size] logical pixels.
-  const CoverResizeImage(this.imageProvider, {required this.size})
-    : assert(size >= 0);
+  const CoverResizeImage(this.imageProvider, {required double size})
+    : assert(size >= 0),
+      width = size,
+      height = size;
+
+  /// Creates a provider decoding [imageProvider] to cover a box of
+  /// [width] × [height] logical pixels.
+  const CoverResizeImage.box(
+    this.imageProvider, {
+    required this.width,
+    required this.height,
+  }) : assert(width >= 0),
+       assert(height >= 0);
 
   /// The provider decoded.
   final ImageProvider imageProvider;
 
-  /// Edge of the square to cover, in logical pixels. The image
+  /// Width of the box to cover, in logical pixels. The image
   /// configuration's device pixel ratio turns it into physical pixels,
-  /// as `ResizeImage.useLogicalSize` does; a square that rounds to
+  /// as `ResizeImage.useLogicalSize` does; a side that rounds to
   /// nothing still decodes small (1 px), not in full.
-  final double size;
+  final double width;
 
-  /// The decode size for a [width] × [height] source: its short side
-  /// becomes [size] physical pixels and its long side follows, rounded
-  /// up so the cover fit never falls short. A source whose short side is
-  /// already at or below [size] decodes at its own size.
-  static ui.TargetImageSize targetSize(int width, int height, int size) {
-    if (width <= size || height <= size) return const ui.TargetImageSize();
-    // Integer ceiling division keeps the long side exact for exact
+  /// Height of the box to cover. See [width].
+  final double height;
+
+  /// The decode size for a [sourceWidth] × [sourceHeight] source: one
+  /// side becomes the box's, in physical pixels, and the other follows,
+  /// rounded up so the cover fit never falls short. A source that has a
+  /// side already at or below the box's decodes at its own size.
+  static ui.TargetImageSize targetSize(
+    int sourceWidth,
+    int sourceHeight, {
+    required int width,
+    required int height,
+  }) {
+    if (sourceWidth <= width || sourceHeight <= height) {
+      return const ui.TargetImageSize();
+    }
+    // Integer ceiling division keeps the other side exact for exact
     // ratios (400 × 200 → 80 × 40) where floating point would round up.
-    return width >= height
+    return sourceWidth * height >= sourceHeight * width
         ? ui.TargetImageSize(
-            width: (width * size + height - 1) ~/ height,
-            height: size,
+            width: (sourceWidth * height + sourceHeight - 1) ~/ sourceHeight,
+            height: height,
           )
         : ui.TargetImageSize(
-            width: size,
-            height: (height * size + width - 1) ~/ width,
+            width: width,
+            height: (sourceHeight * width + sourceWidth - 1) ~/ sourceWidth,
           );
   }
 
   @override
   Future<CoverResizeImageKey> obtainKey(ImageConfiguration configuration) {
-    final physical = math.max(
-      1,
-      (size * (configuration.devicePixelRatio ?? 1.0)).ceil(),
-    );
+    final ratio = configuration.devicePixelRatio ?? 1.0;
+    final physicalWidth = math.max(1, (width * ratio).ceil());
+    final physicalHeight = math.max(1, (height * ratio).ceil());
     // Complete synchronously when the wrapped provider does, as
     // `ResizeImage` does, so a cached image shows in the first frame.
     Completer<CoverResizeImageKey>? completer;
     SynchronousFuture<CoverResizeImageKey>? result;
     imageProvider.obtainKey(configuration).then(
       (key) {
-        final resized = CoverResizeImageKey._(key, physical);
+        final resized = CoverResizeImageKey._(
+          key,
+          physicalWidth,
+          physicalHeight,
+        );
         if (completer == null) {
           result = SynchronousFuture(resized);
         } else {
@@ -91,10 +115,7 @@ class CoverResizeImage extends ImageProvider<CoverResizeImageKey> {
         'CoverResizeImage cannot wrap a provider that applies its own '
         'getTargetSize.',
       );
-      return decode(
-        buffer,
-        getTargetSize: (width, height) => targetSize(width, height, key._size),
-      );
+      return decode(buffer, getTargetSize: key._targetSize);
     }
 
     return _track(imageProvider.loadImage(key._providerKey, decodeCover), key);
@@ -130,7 +151,7 @@ class CoverResizeImage extends ImageProvider<CoverResizeImageKey> {
       // is what [decode] itself does underneath.
       return PaintingBinding.instance.instantiateImageCodecWithSize(
         buffer,
-        getTargetSize: (width, height) => targetSize(width, height, key._size),
+        getTargetSize: key._targetSize,
       );
     }
 
@@ -147,7 +168,8 @@ class CoverResizeImage extends ImageProvider<CoverResizeImageKey> {
   ) {
     if (!kReleaseMode) {
       completer.debugLabel =
-          '${completer.debugLabel} - CoverResized(${key._size})';
+          '${completer.debugLabel} - '
+          'CoverResized(${key._width}×${key._height})';
     }
     completer.addEphemeralErrorListener((_, _) {
       // As `ResizeImage` does: give the cache a chance to track the key
@@ -161,32 +183,43 @@ class CoverResizeImage extends ImageProvider<CoverResizeImageKey> {
   bool operator ==(Object other) =>
       other is CoverResizeImage &&
       other.imageProvider == imageProvider &&
-      other.size == size;
+      other.width == width &&
+      other.height == height;
 
   @override
-  int get hashCode => Object.hash(imageProvider, size);
+  int get hashCode => Object.hash(imageProvider, width, height);
 
   @override
   String toString() =>
       '${objectRuntimeType(this, 'CoverResizeImage')}'
-      '($imageProvider, size: $size)';
+      '($imageProvider, width: $width, height: $height)';
 }
 
 /// Cache key of a [CoverResizeImage]: the wrapped provider's key and the
-/// covered size in physical pixels.
+/// covered box in physical pixels.
 @immutable
 class CoverResizeImageKey {
-  const CoverResizeImageKey._(this._providerKey, this._size);
+  const CoverResizeImageKey._(this._providerKey, this._width, this._height);
 
   final Object _providerKey;
-  final int _size;
+  final int _width;
+  final int _height;
+
+  ui.TargetImageSize _targetSize(int sourceWidth, int sourceHeight) =>
+      CoverResizeImage.targetSize(
+        sourceWidth,
+        sourceHeight,
+        width: _width,
+        height: _height,
+      );
 
   @override
   bool operator ==(Object other) =>
       other is CoverResizeImageKey &&
       other._providerKey == _providerKey &&
-      other._size == _size;
+      other._width == _width &&
+      other._height == _height;
 
   @override
-  int get hashCode => Object.hash(_providerKey, _size);
+  int get hashCode => Object.hash(_providerKey, _width, _height);
 }

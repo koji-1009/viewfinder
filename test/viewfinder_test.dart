@@ -2173,7 +2173,14 @@ void main() {
     );
     await settleImages(tester);
 
-    final heroes = tester.widgetList<Hero>(find.byType(Hero)).toList();
+    // The neighbours are built, off stage.
+    final built = find.byWidgetPredicate(
+      (w) => w is ViewfinderImage,
+      skipOffstage: false,
+    );
+    expect(built, findsNWidgets(3));
+    final heroFinder = find.byType(Hero, skipOffstage: false);
+    final heroes = tester.widgetList<Hero>(heroFinder).toList();
     expect(heroes, hasLength(1));
     expect(heroes.single.tag, 'photo-2');
 
@@ -2182,7 +2189,7 @@ void main() {
     await tester.pumpAndSettle();
     await settleImages(tester);
 
-    final afterSwipe = tester.widgetList<Hero>(find.byType(Hero)).toList();
+    final afterSwipe = tester.widgetList<Hero>(heroFinder).toList();
     expect(afterSwipe, hasLength(1));
     expect(afterSwipe.single.tag, 'photo-3');
   });
@@ -3457,7 +3464,9 @@ void main() {
     await settleImages(tester);
 
     // Only the current page wears a Hero (page 1, index 1).
-    final heroes = tester.widgetList<Hero>(find.byType(Hero)).toList();
+    final heroes = tester
+        .widgetList<Hero>(find.byType(Hero, skipOffstage: false))
+        .toList();
     expect(heroes, hasLength(1));
     expect(heroes.single.tag, 'photo-1');
   });

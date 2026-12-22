@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/dismiss.dart';
@@ -47,11 +49,21 @@ class ViewfinderDismissible extends StatefulWidget {
   const ViewfinderDismissible({
     super.key,
     required this.config,
+    required this.confirm,
+    required this.isConfirming,
     required this.enabled,
     required this.child,
   });
 
   final ViewfinderDismiss config;
+
+  /// Asks [ViewfinderDismiss.confirmDismiss] in its place. The gallery's,
+  /// so that the app is asked once at a time however the user dismisses.
+  final Future<bool> Function() confirm;
+
+  /// Whether [confirm] still waits for the app's answer. A drag that
+  /// starts meanwhile is ignored, as `Dismissible` does.
+  final ValueGetter<bool> isConfirming;
   final bool enabled;
   final Widget child;
 
@@ -143,7 +155,11 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
     cb(progress);
   }
 
+  bool _dragUnderway = false;
+
   void _handleDragStart(DragStartDetails _) {
+    _dragUnderway = !widget.isConfirming();
+    if (!_dragUnderway) return;
     // A new grab takes over from a running spring-back; left running,
     // its listener would decay the live drag each tick and zero it at
     // completion, snapping the content back under the finger.
@@ -151,12 +167,22 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
   }
 
   void _handleDragUpdate(DragUpdateDetails d) {
-    if (!_acceptsDelta(d.delta.dy)) return;
-    setState(() => _dragOffset += d.delta.dy);
+    if (!_dragUnderway || !_acceptsDelta(d.delta.dy)) return;
+    // One event can go back past the start of a one-way drag.
+    final next = _dragOffset + d.delta.dy;
+    setState(
+      () => _dragOffset = switch (widget.config.direction) {
+        .vertical => next,
+        .down => math.max(0, next),
+        .up => math.min(0, next),
+      },
+    );
     _reportProgress();
   }
 
   Future<void> _handleDragEnd(DragEndDetails _) async {
+    if (!_dragUnderway) return;
+    _dragUnderway = false;
     if (_dragProgress() < widget.config.threshold) {
       _springBack();
       return;
@@ -165,26 +191,34 @@ class _ViewfinderDismissibleState extends State<ViewfinderDismissible>
     // must be able to fire it again.
     _pastThreshold = false;
     // As `Dismissible.confirmDismiss`: the content stays dragged out
-    // while the app decides, and springs back when it declines.
+    // while the app decides, and springs back when it declines — or when
+    // its answer is an error, which goes on from here.
     final config = widget.config;
-    var confirmed = true;
-    if (config.confirmDismiss case final confirm?) {
-      confirmed = await confirm() ?? false;
-      if (!mounted) return;
+    if (config.confirmDismiss != null) {
+      var confirmed = false;
+      try {
+        confirmed = await widget.confirm();
+      } finally {
+        if (!confirmed && mounted) _springBackIfOut();
+      }
+      if (!confirmed || !mounted) return;
     }
-    if (confirmed) {
-      config.onDismiss();
-      // When the callback navigated (popped the route, or pushed a route
-      // on top), the dragged-out state feeds the exit visuals. When the
-      // gallery is still the current route, it stays on screen: return
-      // it to rest so it is not left displaced.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _dragOffset == 0 || _release.isAnimating) return;
-        if (ModalRoute.isCurrentOf(context) ?? true) _springBack();
-      }, debugLabel: 'ViewfinderDismissible.springBackIfStayed');
-    } else if (_dragOffset != 0 && !_release.isAnimating) {
-      _springBack();
-    }
+    config.onDismiss();
+    // When the callback navigated (popped the route, or pushed a route
+    // on top), the dragged-out state feeds the exit visuals. When the
+    // gallery is still the current route, it stays on screen: return
+    // it to rest so it is not left displaced. A callback that changed
+    // nothing on screen requested no frame to look after.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (ModalRoute.isCurrentOf(context) ?? true) _springBackIfOut();
+      }, debugLabel: 'ViewfinderDismissible.springBackIfStayed')
+      ..ensureVisualUpdate();
+  }
+
+  void _springBackIfOut() {
+    if (_dragOffset != 0 && !_release.isAnimating) _springBack();
   }
 
   @override

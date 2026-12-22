@@ -67,7 +67,9 @@ class ViewfinderDismiss {
   /// Decides whether the gallery is dismissed, as
   /// `Dismissible.confirmDismiss` does: [onDismiss] runs when the future
   /// completes with `true`. While it is pending a dragged gallery stays
-  /// dragged out; on `false` or `null` it springs back to rest.
+  /// dragged out; on `false`, `null` or an error it springs back to rest.
+  /// Further dismissals are ignored until the future completes, so it must
+  /// complete at some point.
   ///
   /// When `null`, every dismissal goes through.
   final ViewfinderConfirmDismissCallback? confirmDismiss;

@@ -65,7 +65,7 @@ Viewfinder(
   dismiss: ViewfinderDismiss(onDismiss: () => Navigator.pop(context)),
   itemBuilder: (context, index) => ViewfinderItem(
     image: photos[index],
-    thumbImage: photosLowRes[index], // optional progressive load
+    thumbImage: photosLowRes[index], // optional: shown while loading, and in the strip
     semanticLabel: 'Vacation photo ${index + 1}',
   ),
 )

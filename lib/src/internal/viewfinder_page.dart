@@ -15,8 +15,8 @@ import 'package:viewfinder/src/pan_gate.dart';
 /// Translates a [ViewfinderItem] (image-backed or child-backed) into a
 /// matching [ViewfinderImage] / [ViewfinderImage.child], threading the
 /// per-gallery defaults, the per-page transform [controller], the
-/// edge-handoff [panGate], and (only for the currently visible page)
-/// the per-item Hero, and wraps the viewer in the item's
+/// edge-handoff [panGate], and the per-item Hero (which flies only from
+/// the currently visible page), and wraps the viewer in the item's
 /// [ViewfinderItem.pageFrameBuilder]. Internal — driven by
 /// `Viewfinder.build`.
 class ViewfinderPage extends StatefulWidget {
@@ -62,10 +62,14 @@ class ViewfinderPage extends StatefulWidget {
   /// mode); cross-axis scroll keeps zooming.
   final void Function(PointerScrollEvent event, double along)? onWheelDelta;
 
-  /// Applied to an image-backed item's main provider before display —
-  /// the gallery's decode-size policy. The thumb provider is left
-  /// alone (it is already low-res).
-  final ImageProvider Function(ImageProvider provider)? wrapProvider;
+  /// Applied to an image-backed item's main provider, with the page's
+  /// initial scale, before display — the gallery's decode-size policy.
+  /// The thumb provider is left alone (it is already low-res).
+  final ImageProvider Function(
+    ImageProvider provider,
+    ViewfinderInitialScale initialScale,
+  )?
+  wrapProvider;
 
   @override
   State<ViewfinderPage> createState() => _ViewfinderPageState();
@@ -86,14 +90,19 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     final effectiveMax = item.maxScale ?? widget.defaultMaxScale;
     final effectiveDoubleTapScales =
         item.doubleTapScales ?? widget.doubleTapScales;
-    // Only the currently-visible page carries a Hero. PageView pre-builds
+    // Only the currently-visible page has its Hero. PageView pre-builds
     // neighbors (especially with allowImplicitScrolling), and if those
-    // carried Heroes too, every adjacent-grid thumbnail would fly on pop.
+    // had one too, every adjacent-grid thumbnail would fly on pop. Left
+    // out, not turned off with a HeroMode: a Hero that flew to another
+    // route shows a placeholder until the flight back, and one turned off
+    // meanwhile would keep it. The viewer carries the content's state
+    // across the change.
     final hero = widget.isCurrent ? item.hero : null;
 
     Widget page = switch (item) {
       final ViewfinderImageItem item => ViewfinderImage(
-        image: widget.wrapProvider?.call(item.image) ?? item.image,
+        image:
+            widget.wrapProvider?.call(item.image, initialScale) ?? item.image,
         thumbImage: item.thumbImage,
         initialScale: initialScale,
         doubleTapScales: effectiveDoubleTapScales,
@@ -206,6 +215,7 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     page = PagerScope(
       axis: widget.pagerAxis,
       wheelPaging: widget.onWheelDelta != null,
+      isCurrent: widget.isCurrent,
       child: page,
     );
 

@@ -8,12 +8,14 @@ import 'package:flutter/widgets.dart';
 /// `ViewfinderImage`'s default shuttle when
 /// `ViewfinderHero.thumbnailFit` is set.
 ///
-/// Falls back to the viewer fit until the (already-cached, by flight
-/// time) provider reports its intrinsic size.
-class HeroCrossFitShuttle extends StatefulWidget {
+/// While [image] has not loaded, [thumb], when given, flies in its
+/// place, on its own rect.
+class HeroCrossFitShuttle extends StatelessWidget {
   const HeroCrossFitShuttle({
     super.key,
     required this.image,
+    this.thumb,
+    this.errorBuilder,
     required this.viewerFit,
     required this.thumbnailFit,
     required this.animation,
@@ -22,6 +24,8 @@ class HeroCrossFitShuttle extends StatefulWidget {
   });
 
   final ImageProvider image;
+  final ImageProvider? thumb;
+  final ImageErrorWidgetBuilder? errorBuilder;
   final BoxFit viewerFit;
   final BoxFit thumbnailFit;
 
@@ -34,23 +38,73 @@ class HeroCrossFitShuttle extends StatefulWidget {
   final FilterQuality filterQuality;
 
   @override
-  State<HeroCrossFitShuttle> createState() => _HeroCrossFitShuttleState();
+  Widget build(BuildContext context) {
+    final thumb = this.thumb;
+    return _CrossFitImage(
+      image: image,
+      errorBuilder: errorBuilder,
+      shuttle: this,
+      placeholder: thumb == null
+          ? null
+          : _CrossFitImage(
+              image: thumb,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              shuttle: this,
+              placeholder: null,
+            ),
+    );
+  }
 }
 
-class _HeroCrossFitShuttleState extends State<HeroCrossFitShuttle> {
-  ImageStream? _stream;
-  late final ImageStreamListener _listener = ImageStreamListener((info, _) {
-    if (mounted && _imageSize == null) {
-      setState(() {
-        _imageSize = Size(
-          info.image.width.toDouble(),
-          info.image.height.toDouble(),
-        );
-      });
-    }
-    info.dispose();
+/// One image of a [HeroCrossFitShuttle], at the viewer fit until its
+/// provider reports its intrinsic size.
+class _CrossFitImage extends StatefulWidget {
+  const _CrossFitImage({
+    required this.image,
+    required this.errorBuilder,
+    required this.shuttle,
+    required this.placeholder,
   });
+
+  final ImageProvider image;
+  final ImageErrorWidgetBuilder? errorBuilder;
+  final HeroCrossFitShuttle shuttle;
+
+  /// Shown under the image until its size is known.
+  final Widget? placeholder;
+
+  @override
+  State<_CrossFitImage> createState() => _CrossFitImageState();
+}
+
+class _CrossFitImageState extends State<_CrossFitImage> {
+  ImageStream? _stream;
+  late final ImageStreamListener _listener = ImageStreamListener(
+    (info, _) {
+      if (mounted && _imageSize == null && !_unmeasurable) {
+        setState(() {
+          try {
+            _imageSize = Size(
+              info.image.width.toDouble(),
+              info.image.height.toDouble(),
+            );
+            // Nothing else tells such an image apart.
+            // ignore: avoid_catching_errors
+          } on UnsupportedError {
+            _unmeasurable = true;
+          }
+        });
+      }
+      info.dispose();
+    },
+    // No onError: it would count as handling the error, and an error
+    // that the Image below has no errorBuilder for must be reported.
+  );
   Size? _imageSize;
+
+  /// Whether the image loaded but has no pixels to measure: on the web it
+  /// may show through an HTML element.
+  bool _unmeasurable = false;
 
   @override
   void didChangeDependencies() {
@@ -60,6 +114,7 @@ class _HeroCrossFitShuttleState extends State<HeroCrossFitShuttle> {
       _stream?.removeListener(_listener);
       // A new key can decode at different dimensions; drop the old size.
       _imageSize = null;
+      _unmeasurable = false;
       _stream = stream..addListener(_listener);
     }
   }
@@ -98,6 +153,7 @@ class _HeroCrossFitShuttleState extends State<HeroCrossFitShuttle> {
   @override
   Widget build(BuildContext context) {
     final imageSize = _imageSize;
+    final shuttle = widget.shuttle;
     // Stable widget identity: the flight rect resizes every frame, so
     // the LayoutBuilder below re-runs per frame — keep the Image (and
     // its element) out of that loop.
@@ -106,15 +162,20 @@ class _HeroCrossFitShuttleState extends State<HeroCrossFitShuttle> {
         image: widget.image,
         // The lerped rect carries the uniform fit scale, so fill
         // renders it without distortion.
-        fit: imageSize == null ? widget.viewerFit : BoxFit.fill,
-        filterQuality: widget.filterQuality,
+        fit: imageSize == null ? shuttle.viewerFit : BoxFit.fill,
+        filterQuality: shuttle.filterQuality,
+        errorBuilder: widget.errorBuilder,
         gaplessPlayback: true,
       ),
     );
-    if (imageSize == null || imageSize.isEmpty) return child;
-    final (fromFit, toFit) = widget.direction == HeroFlightDirection.push
-        ? (widget.thumbnailFit, widget.viewerFit)
-        : (widget.viewerFit, widget.thumbnailFit);
+    if (imageSize == null || imageSize.isEmpty) {
+      final placeholder = widget.placeholder;
+      if (placeholder == null || _unmeasurable) return child;
+      return Stack(fit: StackFit.expand, children: [placeholder, child]);
+    }
+    final (fromFit, toFit) = shuttle.direction == HeroFlightDirection.push
+        ? (shuttle.thumbnailFit, shuttle.viewerFit)
+        : (shuttle.viewerFit, shuttle.thumbnailFit);
     return LayoutBuilder(
       builder: (context, constraints) {
         final box = constraints.biggest;
@@ -122,12 +183,12 @@ class _HeroCrossFitShuttleState extends State<HeroCrossFitShuttle> {
         final fromRect = _rectFor(fromFit, imageSize, box);
         final toRect = _rectFor(toFit, imageSize, box);
         return AnimatedBuilder(
-          animation: widget.animation,
+          animation: shuttle.animation,
           builder: (context, child) {
             // The raw animation runs toward 0 on pop; normalize t so 0
             // is always the `from` end.
-            final v = widget.animation.value;
-            final t = widget.direction == HeroFlightDirection.push
+            final v = shuttle.animation.value;
+            final t = shuttle.direction == HeroFlightDirection.push
                 ? v
                 : 1.0 - v;
             return Stack(

@@ -7,7 +7,16 @@ import 'package:viewfinder/src/thumbnails.dart';
 /// controllers.
 @immutable
 final class GalleryInternals {
-  const GalleryInternals({required this.itemBuilder, required this.beginScrub});
+  const GalleryInternals({
+    required this.gallery,
+    required this.itemBuilder,
+    required this.beginScrub,
+  });
+
+  /// The gallery widget these come from. The app rebuilding the gallery
+  /// makes a new one, and then the items may be other ones even when
+  /// [itemBuilder] is the same function (a method tear-off).
+  final Widget gallery;
 
   /// The gallery's `Viewfinder.itemBuilder`. The strip calls it with
   /// each tile's own context.
@@ -17,15 +26,17 @@ final class GalleryInternals {
   /// the page under its centre at once. See [GalleryScrub].
   final GalleryScrub Function() beginScrub;
 
-  Object get _props => (itemBuilder, beginScrub);
-
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is GalleryInternals && other._props == _props;
+      other is GalleryInternals &&
+          identical(other.gallery, gallery) &&
+          other.itemBuilder == itemBuilder &&
+          other.beginScrub == beginScrub;
 
   @override
-  int get hashCode => _props.hashCode;
+  int get hashCode =>
+      Object.hash(identityHashCode(gallery), itemBuilder, beginScrub);
 }
 
 /// A scrub in progress, from [GalleryInternals.beginScrub], as a
