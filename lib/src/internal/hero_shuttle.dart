@@ -81,20 +81,30 @@ class _CrossFitImageState extends State<_CrossFitImage> {
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener(
     (info, _) {
-      if (mounted && _imageSize == null) {
+      if (mounted && _imageSize == null && !_unmeasurable) {
         setState(() {
-          _imageSize = Size(
-            info.image.width.toDouble(),
-            info.image.height.toDouble(),
-          );
+          try {
+            _imageSize = Size(
+              info.image.width.toDouble(),
+              info.image.height.toDouble(),
+            );
+            // Nothing else tells such an image apart.
+            // ignore: avoid_catching_errors
+          } on UnsupportedError {
+            _unmeasurable = true;
+          }
         });
       }
       info.dispose();
     },
-    // The Image below shows or reports it.
-    onError: (_, _) {},
+    // No onError: it would count as handling the error, and an error
+    // that the Image below has no errorBuilder for must be reported.
   );
   Size? _imageSize;
+
+  /// Whether the image loaded but has no pixels to measure: on the web it
+  /// may show through an HTML element.
+  bool _unmeasurable = false;
 
   @override
   void didChangeDependencies() {
@@ -104,6 +114,7 @@ class _CrossFitImageState extends State<_CrossFitImage> {
       _stream?.removeListener(_listener);
       // A new key can decode at different dimensions; drop the old size.
       _imageSize = null;
+      _unmeasurable = false;
       _stream = stream..addListener(_listener);
     }
   }
@@ -159,7 +170,7 @@ class _CrossFitImageState extends State<_CrossFitImage> {
     );
     if (imageSize == null || imageSize.isEmpty) {
       final placeholder = widget.placeholder;
-      if (placeholder == null) return child;
+      if (placeholder == null || _unmeasurable) return child;
       return Stack(fit: StackFit.expand, children: [placeholder, child]);
     }
     final (fromFit, toFit) = shuttle.direction == HeroFlightDirection.push

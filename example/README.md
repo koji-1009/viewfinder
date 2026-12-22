@@ -11,8 +11,7 @@ The hosted build is deployed automatically from `main` to GitHub Pages by
 
 ## Scenarios
 
-The home screen lists six scenarios, each a separate route with an in-app
-description of what to try:
+The home screen lists six scenarios, each a separate route with an in-app description of what to try:
 
 * **Gallery** — a responsive grid that opens a full-screen `Viewfinder` with a
 thumbnail strip, page indicator, drag-to-dismiss, a tap-to-toggle chrome

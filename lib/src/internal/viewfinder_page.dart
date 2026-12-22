@@ -90,7 +90,14 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     final effectiveMax = item.maxScale ?? widget.defaultMaxScale;
     final effectiveDoubleTapScales =
         item.doubleTapScales ?? widget.doubleTapScales;
-    final hero = item.hero;
+    // Only the currently-visible page has its Hero. PageView pre-builds
+    // neighbors (especially with allowImplicitScrolling), and if those
+    // had one too, every adjacent-grid thumbnail would fly on pop. Left
+    // out, not turned off with a HeroMode: a Hero that flew to another
+    // route shows a placeholder until the flight back, and one turned off
+    // meanwhile would keep it. The viewer carries the content's state
+    // across the change.
+    final hero = widget.isCurrent ? item.hero : null;
 
     Widget page = switch (item) {
       final ViewfinderImageItem item => ViewfinderImage(
@@ -143,15 +150,7 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
       ),
     };
 
-    // Only the currently-visible page's Hero flies. PageView pre-builds
-    // neighbors (especially with allowImplicitScrolling), and if those
-    // flew too, every adjacent-grid thumbnail would fly on pop. Turned
-    // off rather than left out: wrapping the content in a Hero, or
-    // unwrapping it, would rebuild the content's state.
-    final viewer = KeyedSubtree(
-      key: _viewerKey,
-      child: HeroMode(enabled: hero == null || widget.isCurrent, child: page),
-    );
+    final viewer = KeyedSubtree(key: _viewerKey, child: page);
     page = viewer;
     if (item.pageFrameBuilder case final frameBuilder?) {
       // The frame's own state follows the content, not the slot: a
@@ -216,6 +215,7 @@ class _ViewfinderPageState extends State<ViewfinderPage> {
     page = PagerScope(
       axis: widget.pagerAxis,
       wheelPaging: widget.onWheelDelta != null,
+      isCurrent: widget.isCurrent,
       child: page,
     );
 

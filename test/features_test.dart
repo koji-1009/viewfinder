@@ -2202,6 +2202,8 @@ void main() {
           valueListenable: enabled,
           builder: (context, isEnabled, _) => ViewfinderDismissible(
             config: ViewfinderDismiss(onDismiss: () {}),
+            confirm: () async => true,
+            isConfirming: () => false,
             enabled: isEnabled,
             child: const ColoredBox(color: Color(0xFF000000)),
           ),

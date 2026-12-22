@@ -24,8 +24,11 @@ class GalleryLayout extends StatelessWidget {
     required this.pager,
     this.overlays,
     this.bar,
+    required this.onPagerLayout,
   });
 
+  /// Called with the pager's size right before it is laid out.
+  final ValueChanged<Size> onPagerLayout;
   final ViewfinderThumbnailPosition position;
   final Widget pager;
   final Widget? overlays;
@@ -36,7 +39,10 @@ class GalleryLayout extends StatelessWidget {
     final overlays = this.overlays;
     final bar = this.bar;
     return CustomMultiChildLayout(
-      delegate: _GalleryLayoutDelegate(position: position),
+      delegate: _GalleryLayoutDelegate(
+        position: position,
+        onPagerLayout: onPagerLayout,
+      ),
       children: [
         LayoutId(id: _Slot.pager, child: pager),
         if (overlays != null)
@@ -110,14 +116,16 @@ Widget _withEdgeInsetReduced(
 }
 
 class _GalleryLayoutDelegate extends MultiChildLayoutDelegate {
-  _GalleryLayoutDelegate({required this.position});
+  _GalleryLayoutDelegate({required this.position, required this.onPagerLayout});
 
+  final ValueChanged<Size> onPagerLayout;
   final ViewfinderThumbnailPosition position;
 
   bool get _horizontal => position.runsHorizontally;
 
   @override
   void performLayout(Size size) {
+    onPagerLayout(size);
     layoutChild(_Slot.pager, BoxConstraints.tight(size));
     positionChild(_Slot.pager, Offset.zero);
 

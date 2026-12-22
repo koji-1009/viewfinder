@@ -82,6 +82,44 @@ class PendingImage extends ImageProvider<PendingImage> {
   ) => _ProgressCompleter(_image.future, _chunks.stream);
 }
 
+/// An image whose every load is answered by hand, in [loads] order.
+class CountedImage extends ImageProvider<CountedImage> {
+  CountedImage(this.color, this.width, this.height);
+
+  final Color color;
+  final int width;
+  final int height;
+  final List<Completer<ImageInfo>> loads = [];
+  final _chunks = StreamController<ImageChunkEvent>.broadcast(sync: true);
+
+  void progress(int loaded, int total) => _chunks.add(
+    ImageChunkEvent(cumulativeBytesLoaded: loaded, expectedTotalBytes: total),
+  );
+
+  void complete(int load) =>
+      loads[load].complete(ImageInfo(image: _solid(width, height, color)));
+
+  /// Also drops the load from the image cache, as `NetworkImage` does.
+  void fail(int load) {
+    PaintingBinding.instance.imageCache.evict(this);
+    loads[load].completeError(StateError('load failed'));
+  }
+
+  @override
+  Future<CountedImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    CountedImage key,
+    ImageDecoderCallback decode,
+  ) {
+    final load = Completer<ImageInfo>();
+    loads.add(load);
+    return _ProgressCompleter(load.future, _chunks.stream);
+  }
+}
+
 class _ProgressCompleter extends OneFrameImageStreamCompleter {
   _ProgressCompleter(super.image, Stream<ImageChunkEvent> chunks) {
     chunks.listen(reportImageChunkEvent);

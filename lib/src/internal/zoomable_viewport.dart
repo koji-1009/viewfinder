@@ -327,7 +327,8 @@ class _ZoomableViewportState extends State<ZoomableViewport>
       drag: widget.interactionEndFrictionCoefficient,
       startScale: xyScale(start),
       scaleVelocity: scaleVelocity,
-      focal: _lastGestureFocal,
+      // With panning off the gesture zoomed around the point it began on.
+      focal: widget.panEnabled ? _lastGestureFocal : _startFocalViewport,
       minScale: widget.minScale,
       maxScale: widget.maxScale,
       give: give,

@@ -272,9 +272,11 @@ class _ViewfinderThumbnailStripState extends State<ViewfinderThumbnailStrip> {
       scrub
         ..jumpTo(_centredIndex(metrics))
         ..end();
-    } else {
+    } else if (!(_scrollController.position as _StripScrollPosition).isHeld) {
       // Someone else turned the page mid-scrub; keep their page and
-      // bring its tile back to the centre.
+      // bring its tile back to the centre. While a finger holds the
+      // strip, its release does (see [_StripScrollPosition.goBallistic]):
+      // a glide from here would replace the hold that is being set up.
       _scrollToCurrent();
     }
   }
@@ -512,6 +514,21 @@ class _StripScrollPosition extends ScrollPositionWithSingleContext {
 
   void markNeedsCentring() => _needsCentring = true;
 
+  /// Whether a finger rests on the strip without dragging it.
+  bool get isHeld => activity is HoldScrollActivity;
+
+  @override
+  void goBallistic(double velocity) {
+    // A held strip is let go, and no scrub is to pick the page.
+    if (isHeld &&
+        strip._config.selectOnScroll &&
+        !(strip._scrub?.isActive ?? false)) {
+      strip._scrollToCurrent();
+    } else {
+      super.goBallistic(velocity);
+    }
+  }
+
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
     var result = true;
@@ -593,9 +610,13 @@ class _DefaultThumbnailTile extends StatelessWidget {
           errorBuilder: config.errorBuilder,
         ),
       // A tile shows the child; it is not a second place to use it. A
-      // button in it would take the tap that selects the tile.
-      ViewfinderChildItem(:final child) => ExcludeFocus(
-        child: ExcludeSemantics(child: IgnorePointer(child: child)),
+      // button in it would take the tap that selects the tile, and a Hero
+      // in it would have the page's tag.
+      ViewfinderChildItem(:final child) => HeroMode(
+        enabled: false,
+        child: ExcludeFocus(
+          child: ExcludeSemantics(child: IgnorePointer(child: child)),
+        ),
       ),
     };
     // The single sizer for the tile — both branches and the border /

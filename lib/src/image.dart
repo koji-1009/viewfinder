@@ -9,6 +9,7 @@ import 'package:viewfinder/src/internal/colors.dart' as colors;
 import 'package:viewfinder/src/internal/content_provider.dart';
 import 'package:viewfinder/src/internal/hero_shuttle.dart';
 import 'package:viewfinder/src/internal/matrix_utils.dart';
+import 'package:viewfinder/src/internal/pager_scope.dart';
 import 'package:viewfinder/src/internal/zoomable_viewport.dart';
 import 'package:viewfinder/src/pan_boundary.dart';
 import 'package:viewfinder/src/pan_gate.dart';
@@ -423,6 +424,10 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
   late final ViewportController _transformation;
   Offset _lastTapLocalPos = Offset.zero;
 
+  /// Carries the content's state when a Hero comes to wrap it, or goes:
+  /// only a gallery's current page has one.
+  final GlobalKey _contentKey = GlobalKey();
+
   static const Duration _kAnimationDuration = Duration(milliseconds: 220);
 
   @override
@@ -616,7 +621,16 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
     // From where the content is now, so what is under [focal] stays there
     // and a rotation is kept. A degenerate matrix (possible via
     // jumpToTransform) has nothing to keep.
-    final current = _transformation.value;
+    var current = _transformation.value;
+    // A turn in flight is replaced by the zoom: take what is left of it
+    // along, or the photo would rest at the angle of this moment.
+    if (_transformation.runningTween case final tween?) {
+      current = rotateAroundFocal(
+        base: current,
+        focal: focal,
+        radians: rotationOf(tween.transform(1)) - rotationOf(current),
+      );
+    }
     final scale = xyScale(current);
     final target = scale.isFinite && scale > 0
         ? scaleAroundFocal(
@@ -709,6 +723,7 @@ class _ViewfinderImageState extends State<ViewfinderImage> {
 
   @override
   Widget build(BuildContext context) => _ImageBody(
+    owner: this,
     spec: widget,
     transformation: _transformation,
     onDoubleTapDown: widget.doubleTapEnabled ? _handleDoubleTapDown : null,
@@ -825,14 +840,35 @@ class _RotationTween extends Animatable<Matrix4> {
       rotateAroundFocal(base: base, focal: focal, radians: delta * t);
 }
 
+/// The viewer's content, keyed by [owner] so that it keeps its state.
+///
+/// A Hero flight may build the Hero's child a second time, in the
+/// Navigator's overlay (an app's `flightShuttleBuilder` that returns it,
+/// Flutter's own shuttle). That copy goes without the key, which only one
+/// widget at a time may have.
+class _KeptContent extends StatelessWidget {
+  const _KeptContent({required this.owner, required this.child});
+
+  final _ViewfinderImageState owner;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      identical(context.findAncestorStateOfType<_ViewfinderImageState>(), owner)
+      ? KeyedSubtree(key: owner._contentKey, child: child)
+      : child;
+}
+
 class _ImageBody extends StatelessWidget {
   const _ImageBody({
+    required this.owner,
     required this.spec,
     required this.transformation,
     required this.onDoubleTapDown,
     required this.onDoubleTap,
   });
 
+  final _ViewfinderImageState owner;
   final ViewfinderImage spec;
   final ViewportController transformation;
 
@@ -850,12 +886,19 @@ class _ImageBody extends StatelessWidget {
   /// thumbnail's fit so the other end lands exactly too.
   HeroFlightShuttleBuilder? _defaultShuttle(ViewfinderHero hero) {
     if (spec case final ViewfinderProviderImage spec) {
+      // The flight builds in the Navigator's overlay, outside the route's
+      // own scopes and themes, where the app's builders may not work: they
+      // stay on the page. An error the page shows is not reported from
+      // here either.
+      final ImageErrorWidgetBuilder? errorBuilder = spec.errorBuilder == null
+          ? null
+          : (_, _, _) => const SizedBox.shrink();
       return (context, animation, direction, fromContext, toContext) {
         if (hero.thumbnailFit case final thumbnailFit?) {
           return HeroCrossFitShuttle(
             image: spec.image,
             thumb: spec.thumbImage,
-            errorBuilder: spec.errorBuilder,
+            errorBuilder: errorBuilder,
             viewerFit: spec.initialScale.boxFit,
             thumbnailFit: thumbnailFit,
             animation: animation,
@@ -869,8 +912,8 @@ class _ImageBody extends StatelessWidget {
           boundsPan: false,
           boxFit: spec.initialScale.boxFit,
           filterQuality: spec.filterQuality,
-          loadingBuilder: spec.loadingBuilder,
-          errorBuilder: spec.errorBuilder,
+          loadingBuilder: null,
+          errorBuilder: errorBuilder,
           thumbCrossFadeDuration: spec.thumbCrossFadeDuration,
           thumbCrossFadeCurve: spec.thumbCrossFadeCurve,
           semanticLabel: null,
@@ -934,13 +977,15 @@ class _ImageBody extends StatelessWidget {
           semanticLabel: spec.semanticLabel,
           gaplessPlayback: gaplessPlayback,
         ),
-      ViewfinderChildImage(:final child, :final semanticLabel?) => Semantics(
-        container: true,
+      // Also without a label: one that comes or goes must not mount the
+      // child anew.
+      ViewfinderChildImage(:final child, :final semanticLabel) => Semantics(
+        container: semanticLabel != null,
         label: semanticLabel,
         child: child,
       ),
-      ViewfinderChildImage(:final child) => child,
     };
+    content = _KeptContent(owner: owner, child: content);
 
     if (spec.hero case final hero?) {
       assert(
@@ -1059,7 +1104,57 @@ class _ImageWithOptionalThumbState extends State<_ImageWithOptionalThumb> {
   /// fades in — also when the loadingBuilder had its place until then.
   bool _awaited = false;
 
-  void _setCovered(bool covered) {
+  /// The fade that covered the thumb last. Only it can uncover it: a
+  /// loadingBuilder may hold two copies of the image for a while, an
+  /// AnimatedSwitcher's old and new child.
+  _MainImageFadeState? _cover;
+
+  /// Whether [_ImageWithOptionalThumb.image] has shown a frame, or its
+  /// error.
+  bool _shown = false;
+  bool _failed = false;
+
+  /// Counts the times the photo was asked for anew, see
+  /// [didChangeDependencies].
+  int _attempt = 0;
+  bool _isCurrent = true;
+
+  /// The decode on screen while the same photo loads at another size.
+  ImageProvider? _standIn;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wasCurrent = _isCurrent;
+    _isCurrent = PagerScope.maybeOf(context)?.isCurrent ?? true;
+    if (!_isCurrent || wasCurrent || _standIn != null) return;
+    // The user turned to a page whose photo failed while it was a
+    // neighbour: ask for it again. Without an errorBuilder a failure goes
+    // unseen here, and a photo that is still loading joins its own load.
+    if (widget.errorBuilder == null ? !_shown : _failed) {
+      _failed = false;
+      _attempt++;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ImageWithOptionalThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // No thumb shows any more: the photo needs no fade over it.
+    if (widget.thumb == null) _awaited = false;
+    if (widget.image == oldWidget.image) return;
+    if (contentProvider(widget.image) != contentProvider(oldWidget.image)) {
+      _standIn = null;
+    } else if (_shown && widget.gaplessPlayback) {
+      _standIn = oldWidget.image;
+    }
+    _shown = false;
+    _failed = false;
+  }
+
+  void _setCovered(_MainImageFadeState fade, bool covered) {
+    if (!covered && _cover != null && !identical(_cover, fade)) return;
+    _cover = covered ? fade : null;
     _covered = covered;
     if (covered) _awaited = false;
     _thumbOpacity.parent = covered
@@ -1082,38 +1177,68 @@ class _ImageWithOptionalThumbState extends State<_ImageWithOptionalThumb> {
       :semanticLabel,
       :gaplessPlayback,
     ) = widget;
+    Widget framed(Widget child, {required bool hasFrame}) {
+      if (boundsPan) child = ViewportImage(child: child);
+      if (thumb == null) return child;
+      if (!hasFrame && !_covered) _awaited = true;
+      return _MainImageFade(
+        hasFrame: hasFrame,
+        fadeIn: _awaited,
+        gaplessPlayback: gaplessPlayback,
+        duration: thumbCrossFadeDuration,
+        curve: thumbCrossFadeCurve,
+        onCovered: _setCovered,
+        child: child,
+      );
+    }
+
     // Parent (`ZoomableViewport`) wraps us in a tight-sized `SizedBox`,
     // so `Image.fit` already lays out against the viewport — no
     // `LayoutBuilder` / explicit width/height needed here.
     Widget img = Image(
+      key: ValueKey<int>(_attempt),
       image: image,
       fit: boxFit,
       filterQuality: filterQuality,
-      loadingBuilder: loadingBuilder,
-      // An error widget in the photo's place has no extent to bound the
-      // pan by: marked, it leaves that to the viewport, not to the thumb
-      // underneath.
-      errorBuilder: errorBuilder == null || !boundsPan
-          ? errorBuilder
-          : (context, error, stackTrace) =>
-                ViewportImage(child: errorBuilder(context, error, stackTrace)),
-      gaplessPlayback: gaplessPlayback,
-      frameBuilder: thumb == null && !boundsPan
+      // The photo on screen that loads at another size is not loading to
+      // the app.
+      loadingBuilder: loadingBuilder == null
           ? null
-          : (context, child, frame, wasSyncLoaded) {
-              if (boundsPan) child = ViewportImage(child: child);
-              if (thumb == null) return child;
-              if (frame == null && !_covered) _awaited = true;
-              return _MainImageFade(
-                hasFrame: frame != null,
-                fadeIn: _awaited,
-                gaplessPlayback: gaplessPlayback,
-                duration: thumbCrossFadeDuration,
-                curve: thumbCrossFadeCurve,
-                onCovered: _setCovered,
-                child: child,
-              );
+          : (context, child, progress) => loadingBuilder(
+              context,
+              child,
+              _standIn == null ? progress : null,
+            ),
+      errorBuilder: errorBuilder == null
+          ? null
+          : (context, error, stackTrace) {
+              _failed = true;
+              var failed = errorBuilder(context, error, stackTrace);
+              // An error widget in the photo's place has no extent to
+              // bound the pan by: marked, it leaves that to the viewport,
+              // not to the thumb underneath.
+              if (boundsPan) failed = ViewportImage(child: failed);
+              // Only the other size failed: the photo stays.
+              if (_standIn case final standIn?) {
+                return Image(
+                  image: standIn,
+                  fit: boxFit,
+                  filterQuality: filterQuality,
+                  errorBuilder: (_, _, _) => failed,
+                  frameBuilder: (_, child, frame, _) =>
+                      framed(child, hasFrame: frame != null),
+                );
+              }
+              return failed;
             },
+      gaplessPlayback: gaplessPlayback,
+      frameBuilder: (context, child, frame, wasSyncLoaded) {
+        if (frame != null) {
+          _shown = true;
+          _standIn = null;
+        }
+        return framed(child, hasFrame: frame != null);
+      },
     );
     if (thumb case final t?) {
       img = Stack(
@@ -1172,7 +1297,7 @@ class _MainImageFade extends StatefulWidget {
 
   /// Told `true` once the image has faded in, and `false` when it no
   /// longer shows.
-  final ValueChanged<bool> onCovered;
+  final void Function(_MainImageFadeState fade, bool covered) onCovered;
   final Widget child;
 
   @override
@@ -1186,10 +1311,39 @@ class _MainImageFadeState extends State<_MainImageFade> {
   /// shows without one.
   late bool _covers = _revealed;
 
+  /// The fades the loadingBuilder has around the image, such as an
+  /// AnimatedSwitcher's: it covers the thumb only once they are over too.
+  final Set<Animation<double>> _outerFades = {};
+
+  void _followOuterFades() {
+    final fades = <Animation<double>>{};
+    context.visitAncestorElements((ancestor) {
+      if (ancestor.widget case FadeTransition(:final opacity)) {
+        fades.add(opacity);
+      }
+      return ancestor.widget is! _ImageWithOptionalThumb;
+    });
+    for (final gone in _outerFades.difference(fades)) {
+      gone.removeListener(_report);
+    }
+    for (final added in fades.difference(_outerFades)) {
+      added.addListener(_report);
+    }
+    _outerFades
+      ..clear()
+      ..addAll(fades);
+  }
+
+  void _report() => widget.onCovered(
+    this,
+    _covers && _outerFades.every((opacity) => opacity.value >= 1),
+  );
+
   @override
   void initState() {
     super.initState();
-    widget.onCovered(_covers);
+    _followOuterFades();
+    _report();
     if (widget.hasFrame && !_revealed) {
       // The fade starts from a transparent first build.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1202,25 +1356,27 @@ class _MainImageFadeState extends State<_MainImageFade> {
   void didUpdateWidget(covariant _MainImageFade oldWidget) {
     super.didUpdateWidget(oldWidget);
     _revealed = widget.hasFrame || (_revealed && widget.gaplessPlayback);
-    if (!_revealed) _setCovers(false);
-  }
-
-  void _setCovers(bool covers) {
-    _covers = covers;
-    widget.onCovered(covers);
+    if (!_revealed) _covers = false;
+    _followOuterFades();
+    _report();
   }
 
   // The loading or error widget took the image's place.
   @override
   void deactivate() {
-    widget.onCovered(false);
+    for (final fade in _outerFades) {
+      fade.removeListener(_report);
+    }
+    _outerFades.clear();
+    widget.onCovered(this, false);
     super.deactivate();
   }
 
   @override
   void activate() {
     super.activate();
-    widget.onCovered(_covers);
+    _followOuterFades();
+    _report();
   }
 
   @override
@@ -1229,7 +1385,10 @@ class _MainImageFadeState extends State<_MainImageFade> {
       opacity: _revealed ? 1.0 : 0.0,
       duration: widget.duration,
       curve: widget.curve,
-      onEnd: () => _setCovers(_revealed),
+      onEnd: () {
+        _covers = _revealed;
+        _report();
+      },
       child: widget.child,
     );
   }

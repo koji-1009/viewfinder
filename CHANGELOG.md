@@ -8,8 +8,9 @@
 * A double-tap, `animateToScale` and `jumpToScale` zoom from where the photo is: what is under the finger or the `focal` stays there, and a rotation is kept. They used to start over from the photo's unpanned, upright position. Without a `focal`, the centre of the view stays, not the centre of the photo.
 * The default thumbnail tile of a `.child` item only shows the child: taps select the tile, and the child's focus and semantics stay out of the strip.
 * Escape reaches the app when the gallery has no use for it (no `dismiss`, and the page is not zoomed), so it closes a dialog that holds the gallery.
-* A `loadingBuilder` or `errorBuilder` shows during a Hero flight too, as on the page.
-* With `decodeSizeMultiplier`, a page at a `cover` scale decodes to cover the viewport × the multiplier, so it is as sharp as the multiplier promises. It used to decode to fit in it, and could look soft before any zoom. Such a page takes more memory when the photo and the viewport differ in shape, up to the photo's own size; lower the multiplier to compensate.
+* With `decodeSizeMultiplier`, a page at a `cover` scale decodes to cover the gallery × the multiplier, so it is as sharp as the multiplier promises. It used to decode to fit in it, and could look soft before any zoom. Such a page takes more memory when the photo and the gallery differ in shape, up to the photo's own size; so does a page whose initial scale has a factor above 1, which now counts too. Lower the multiplier to compensate.
+* `decodeSizeMultiplier` counts from the gallery's own size, not from the window's: a gallery smaller than the window decodes smaller photos.
+* A photo that failed to load as a neighbour is asked for again when the user turns to its page. Only items with a `hero` did so.
 
 ### Bug fixes
 
@@ -20,12 +21,20 @@
 * `ViewfinderController.animateTo` and a tap on a thumbnail precache around the page they turn to, not around every page they pass.
 * A neighbour page that fails to precache is no longer reported to `FlutterError.onError` when its item has an `errorBuilder`.
 * An item whose `image` is a `ResizeImage` no longer fails in debug builds with `decodeSizeMultiplier` set.
+* With `decodeSizeMultiplier`, a photo stays on screen while it loads at another size (the device rotates, the `initialScale` changes), and when that load fails. The `loadingBuilder` or `errorBuilder` used to replace it.
+* On the web, a Hero flight with `thumbnailFit` no longer breaks other widgets that show the same image through an HTML element.
 * A `ViewfinderThumbnailStrip` in a const `ViewfinderBar` or overlay follows changed items when `itemBuilder` is the same function.
+* The default thumbnail tile of a `.child` item no longer duplicates the tag of a `Hero` in the child.
+* With `selectOnScroll`, touching the strip while it coasts after another page turn no longer leaves it on the wrong tile, nor stops it from turning pages.
 * The chrome no longer hides while the user scrolls the thumbnail strip.
+* Changing `enableKeyboardShortcuts`, `dismiss` or `chromeController` on an open gallery keeps its page, zoom and state. The initial page used to come back, with the controller still on the old one.
+* After `itemCount` grew, a turn to one of the new pages no longer stops at, or reports, the old last page.
+* A looping gallery under a `PageStorageKey` keeps its page when `itemCount` changes, and one with wheel paging still swipes when that happens during a wheel turn.
 * The gallery follows the page its pager restores (`restorationId`, `PageStorageKey`): the controller, the indicator and the swipe lock used to stay on the initial page. `onPageChanged` fires for it.
 * With a `PageStorageKey` on the gallery, the thumbnail strip no longer overwrites the saved page.
 * `dismissOnOverscroll` works for a gallery of one page, `Viewfinder.single` included.
 * A second dismissal while `confirmDismiss` still decides no longer asks again, nor calls `onDismiss` twice.
+* A dragged gallery always springs back when `onDismiss` leaves it on screen, and when `confirmDismiss` fails. It could stay dragged out.
 * A drag-to-dismiss limited to `.up` or `.down` no longer passes its start when one pointer event moves further back than the drag so far.
 * `panEnabled: false` and `scaleEnabled: false` also stop the fling on release.
 * `semanticLabel` applies to `.child` pages.

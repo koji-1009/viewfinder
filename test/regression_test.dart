@@ -362,8 +362,10 @@ void main() {
         await tester.pumpAndSettle();
       });
 
-      testWidgets('show the errorBuilder of a failed photo, and report '
-          'nothing (thumbnailFit: $thumbnailFit)', (tester) async {
+      testWidgets('report nothing for a failed photo with an errorBuilder, '
+          'and leave the builder to the page (thumbnailFit: $thumbnailFit)', (
+        tester,
+      ) async {
         final errors = await _reportedErrors(() async {
           final photo = PendingImage(_blue, 80, 60);
           await push(tester, photo);
@@ -371,8 +373,9 @@ void main() {
           photo.fail();
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 50));
-          expect(find.byKey(const Key('error')), findsWidgets);
+          expect(find.byKey(const Key('error')), findsNothing);
           await tester.pumpAndSettle();
+          expect(find.byKey(const Key('error')), findsOneWidget);
         });
         expect(errors, isEmpty);
       });
@@ -422,8 +425,9 @@ void main() {
 
   group('Page turns', () {
     Future<(ViewfinderController, List<int>)> pumpGallery(
-      WidgetTester tester,
-    ) async {
+      WidgetTester tester, {
+      int precacheAdjacent = 1,
+    }) async {
       final controller = ViewfinderController();
       addTearDown(controller.dispose);
       final log = <int>[];
@@ -432,6 +436,9 @@ void main() {
           home: Viewfinder(
             itemCount: 100,
             controller: controller,
+            precacheAdjacent: precacheAdjacent,
+            // Only the precaching loads neighbours.
+            allowImplicitScrolling: false,
             itemBuilder: (_, i) => ViewfinderItem(image: _LoggedPhoto(i, log)),
           ),
         ),

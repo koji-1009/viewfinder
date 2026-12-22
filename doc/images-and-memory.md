@@ -4,7 +4,7 @@
 
 By default the library does **not** wrap your `ImageProvider` with `ResizeImage`. The provider you pass is the provider that decodes — at the source's native resolution. For a zoom-capable photo viewer that's usually what you want, because zoom past 1× immediately runs out of pixels otherwise.
 
-When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at viewport size × N (× the device pixel ratio) instead:
+When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at the gallery's size × N (× the device pixel ratio) instead. An initial scale's factor above 1 multiplies it further:
 
 ```dart
 Viewfinder(

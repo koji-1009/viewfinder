@@ -196,10 +196,16 @@ class ViewportController extends TransformationController {
   /// Whether an animation is driving the transform.
   bool get isAnimating => _animation?.isAnimating ?? false;
 
+  Animatable<Matrix4>? _tween;
+
+  /// The tween driving the transform, if any; a fling is none.
+  Animatable<Matrix4>? get runningTween => isAnimating ? _tween : null;
+
   /// Stops the running animation, if any.
   void stop() {
     _animation?.stop();
     _frame = null;
+    _tween = null;
     _settleOnLanding = false;
   }
 
@@ -257,6 +263,7 @@ class ViewportController extends TransformationController {
     _pendingLayout.clear();
     animation.value = 0;
     _frame = animatable.chain(CurveTween(curve: curve)).transform;
+    _tween = animatable;
     animation.animateTo(1.0, duration: duration);
   }
 
@@ -269,6 +276,7 @@ class ViewportController extends TransformationController {
     final animation = _animation!;
     _pendingLayout.clear();
     _frame = frame;
+    _tween = null;
     _settleOnLanding = true;
     animation.animateWith(simulation);
   }

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:viewfinder/src/chrome.dart';
@@ -553,9 +553,10 @@ class Viewfinder extends StatefulWidget {
   final ViewfinderMouseWheelBehavior mouseWheelBehavior;
 
   /// When non-null, every image-backed page's photo decodes for the
-  /// viewport size × this multiplier (in physical pixels), capping
+  /// gallery's size × this multiplier (in physical pixels), capping
   /// decode memory for large sources: at the largest size that fits in
   /// it, or, under a `cover` initial scale, the smallest that covers it.
+  /// An initial scale's factor above 1 multiplies it further.
   /// `1.0` decodes at viewport size — cheapest, but zooming past 1×
   /// runs out of pixels; `2.0`–`3.0` keeps zoom headroom. The photo
   /// never decodes above its own size. Adjacent-page
@@ -879,6 +880,11 @@ class _ViewfinderState extends State<Viewfinder> {
   // page changes skip adjacent precaching and the page announcement.
   _GalleryScrub? _scrub;
 
+  /// Carries the pager along when a wrapper above it comes or goes
+  /// (keyboard shortcuts, dismissal, the chrome's tap): a new pager would
+  /// start on the initial page.
+  final GlobalKey _pagerKey = GlobalKey();
+
   /// How many raw pages the looping pager starts in from 0 — large
   /// enough that swiping backward never reaches the hard 0 boundary
   /// in practice.
@@ -939,7 +945,11 @@ class _ViewfinderState extends State<Viewfinder> {
   }
 
   void _onImageControllerUpdate(int rawIndex, ViewfinderImageController c) {
-    if (rawIndex != _currentRawIndex) return;
+    // A retired controller (see [_retire]) has no say any more.
+    if (rawIndex != _currentRawIndex ||
+        !identical(_imageControllers[rawIndex], c)) {
+      return;
+    }
     // The swipe lock, the dismiss gate, and PopScope.canPop are
     // derived in build from this controller; _bump coalesces to state
     // transitions, so this is not a per-frame rebuild.
@@ -1016,18 +1026,31 @@ class _ViewfinderState extends State<Viewfinder> {
     _attachSystemUi();
     // The pager may start on a page it restored itself (restorationId, a
     // PageStorageKey), and reports no page change for it.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pageController.hasClients) return;
-      final restored = _pageController.page?.round();
-      if (restored != null && restored != _currentRawIndex) {
-        _onPageChanged(restored);
-      }
-    }, debugLabel: 'Viewfinder.adoptRestoredPage');
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _adoptRestoredPage(),
+      debugLabel: 'Viewfinder.adoptRestoredPage',
+    );
+  }
+
+  bool _restoredPageAdopted = false;
+
+  void _adoptRestoredPage() {
+    if (_restoredPageAdopted || !mounted || !_pageController.hasClients) return;
+    final position = _pageController.position;
+    // Not laid out yet: a route covers the gallery. The pager's first
+    // metrics notification comes back here.
+    if (!position.hasViewportDimension || !position.hasContentDimensions) {
+      return;
+    }
+    _restoredPageAdopted = true;
+    final restored = _pageController.page!.round();
+    if (restored != _currentRawIndex) _onPageChanged(restored);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _windowSize = MediaQuery.sizeOf(context);
     _precacheAround(_currentIndex);
   }
 
@@ -1113,19 +1136,36 @@ class _ViewfinderState extends State<Viewfinder> {
     // An in-flight target may now lie beyond the shrunk range; the
     // next relative turn must not base itself on it.
     _navTargetRaw = null;
+    _relayoutPager();
+  }
+
+  /// Has the pager take in the new count at this frame's layout. Flutter
+  /// lays its sliver out again only when a built page changed or the old
+  /// end was in reach; otherwise the scroll position keeps the old
+  /// extent, and a turn past it stops at, or reports, the old last page.
+  void _relayoutPager() {
+    if (!_pageController.hasClients) return;
+    void visit(RenderObject object) {
+      if (object is RenderSliverMultiBoxAdaptor) {
+        object.markNeedsLayout();
+      } else {
+        object.visitChildren(visit);
+      }
+    }
+
+    _pageController.position.context.notificationContext
+        ?.findRenderObject()
+        ?.visitChildren(visit);
   }
 
   /// The raw↔logical mapping changed (loop toggled, or the modulus
   /// under a looping pager). Rebase: drop every per-slot controller
-  /// (raw keys from the old mapping are meaningless now; still-mounted
-  /// pages release them afterwards, as `removeListener` is allowed
-  /// after dispose) and start the pager over on a fresh raw base for
-  /// the preserved logical page.
+  /// (raw keys from the old mapping are meaningless now) and start the
+  /// pager over on a fresh raw base for the preserved logical page.
   void _rebaseLoopMapping() {
-    for (final c in _imageControllers.values) {
-      c.dispose();
-    }
-    _imageControllers.clear();
+    _disposeImageControllersWhere((_) => true);
+    // The old pager's scroll does not end for this gallery any more.
+    _wheelSettling = false;
     // The rebase changes the raw index space; a target from the old
     // space would mis-base the next relative page turn.
     _navTargetRaw = null;
@@ -1140,6 +1180,10 @@ class _ViewfinderState extends State<Viewfinder> {
     // holds it; the pager lets go of it when it rebuilds.
     _pageController.dispose();
     _pageController = PageController(initialPage: _currentRawIndex);
+    // Under a PageStorageKey on the gallery the pager would read back a
+    // page of the old index space; its slot is the gallery's own.
+    PageStorage.maybeOf(context)
+        ?.writeState(context, _currentRawIndex.toDouble());
   }
 
   @override
@@ -1164,9 +1208,48 @@ class _ViewfinderState extends State<Viewfinder> {
   // through is cheap because the builder returns a config object.
   ViewfinderItem _itemAt(int index) => widget.itemBuilder(context, index);
 
-  /// Wraps [provider] to decode at a size for the viewport ×
+  Size _windowSize = Size.zero;
+
+  /// The box photos decode for, and the window it was measured in. Null
+  /// until the first layout.
+  ({Size box, Size window})? _decodeBox;
+
+  /// Keeps [_decodeBox] to the pager's size. Every new box decodes the
+  /// photos again, so it does not follow a size that only moves within
+  /// the window (an on-screen keyboard, an animated panel): a smaller one
+  /// leaves it alone, and one that outgrows it moves it to the window's
+  /// size, once.
+  void _onPagerLayout(Size size) {
+    if (size.isEmpty) return;
+    final last = _decodeBox;
+    final Size box;
+    if (last == null || last.window != _windowSize) {
+      box = size;
+    } else if (size.width > last.box.width || size.height > last.box.height) {
+      box = Size(
+        math.max(size.width, _windowSize.width),
+        math.max(size.height, _windowSize.height),
+      );
+    } else {
+      return;
+    }
+    _decodeBox = (box: box, window: _windowSize);
+    if (box == last?.box || widget.decodeSizeMultiplier == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // The pager builds its first pages in its own layout, with the box
+      // known; later ones are built already.
+      if (last != null) setState(() {});
+      _precacheAround(_currentIndex);
+    }, debugLabel: 'Viewfinder.decodeBox');
+  }
+
+  /// Wraps [provider] to decode at a size for the gallery's box ×
   /// [Viewfinder.decodeSizeMultiplier] when the knob is set. The same
   /// wrapping runs for display and precache so cache keys match.
+  ///
+  /// The multiplier counts from the page as first shown, so a scale
+  /// factor above 1 adds to it.
   ///
   /// Under a cover [initialScale] the photo overflows the viewport, so
   /// it decodes to cover that target rather than to fit in it.
@@ -1174,10 +1257,11 @@ class _ViewfinderState extends State<Viewfinder> {
     ImageProvider provider,
     ViewfinderInitialScale initialScale,
   ) {
-    final m = widget.decodeSizeMultiplier;
-    if (m == null) return provider;
-    final size = MediaQuery.sizeOf(context);
+    final multiplier = widget.decodeSizeMultiplier;
+    if (multiplier == null) return provider;
+    final size = _decodeBox?.box ?? _windowSize;
     if (size.isEmpty) return provider;
+    final m = multiplier * math.max(1, initialScale.baseScale);
     // A resizing provider cannot wrap another one.
     final photo = contentProvider(provider);
     // Logical pixels, here and below: the image configuration's device
@@ -1202,6 +1286,8 @@ class _ViewfinderState extends State<Viewfinder> {
 
   void _precacheAround(int index) {
     if (widget.precacheAdjacent == 0) return;
+    // The first layout gives the size to decode for, and precaches then.
+    if (widget.decodeSizeMultiplier != null && _decodeBox == null) return;
     for (var delta = 1; delta <= widget.precacheAdjacent; delta++) {
       for (final i in [index - delta, index + delta]) {
         var effective = i;
@@ -1252,10 +1338,18 @@ class _ViewfinderState extends State<Viewfinder> {
   void _disposeImageControllersWhere(bool Function(int raw) test) {
     _imageControllers.removeWhere((raw, c) {
       if (!test(raw)) return false;
-      c.dispose();
+      _retire(c);
       return true;
     });
   }
+
+  /// Disposes [c] after the frame: a pager that moves in this build (see
+  /// [_pagerKey]) first brings back the pages that still hold it.
+  void _retire(ViewfinderImageController c) =>
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => c.dispose(),
+        debugLabel: 'Viewfinder.retireImageController',
+      );
 
   void _onPageChanged(int rawIndex) {
     final previousRaw = _currentRawIndex;
@@ -1293,6 +1387,7 @@ class _ViewfinderState extends State<Viewfinder> {
     // pages; precaching around each would decode images nobody stops on.
     // _settleScrub precaches instead, and the turn does on its target.
     final passing = _navTargetRaw != null && _navTargetRaw != rawIndex;
+    _precacheSkipped = passing;
     if (_scrub == null && !passing) _precacheAround(logical);
     _pruneLoopControllers();
     _chrome?.bumpAutoHide();
@@ -1308,6 +1403,10 @@ class _ViewfinderState extends State<Viewfinder> {
   /// could clear a newer flight's target mid-air.
   int? _navTargetRaw;
   int _navGen = 0;
+
+  /// Whether a turn only passed the current page, with nothing precached
+  /// around it.
+  bool _precacheSkipped = false;
 
   /// Base for computing a relative page turn: the in-flight target if
   /// one exists, the settled current page otherwise.
@@ -1397,12 +1496,14 @@ class _ViewfinderState extends State<Viewfinder> {
             // A newer turn may have re-targeted; only the latest
             // flight's completion clears the base.
             if (gen == _navGen) {
-              final stoppedShort =
-                  _navTargetRaw != null && _navTargetRaw != _currentRawIndex;
               _navTargetRaw = null;
-              // A finger caught the pager on the way: the page it rests on
-              // has not been precached around.
-              if (stoppedShort && mounted) _precacheAround(_currentIndex);
+              // The turn ended on a page it only passed: a finger caught
+              // the pager, or a jump, a turn to that page or a changed
+              // item count replaced the turn.
+              if (_precacheSkipped && _scrub == null && mounted) {
+                _precacheSkipped = false;
+                _precacheAround(_currentIndex);
+              }
             }
           });
     }
@@ -1550,7 +1651,18 @@ class _ViewfinderState extends State<Viewfinder> {
       // unwinds unseen instead of flashing mid-slide. A wheel turn's
       // settling window ends here too — after the last of several
       // chained turns, which end no scroll in between.
-      case ScrollEndNotification():
+      case ScrollEndNotification(:final metrics):
+        // The PageView reports a page only when it differs from the last
+        // one it knows of, which after a restore is the initial page: a
+        // jump back to that goes unreported. Not a page the item count
+        // has just cut off, whose replacement is on its way.
+        if (metrics case PageMetrics(:final page?)) {
+          final shown = page.round();
+          if (shown != _currentRawIndex &&
+              (_loopEnabled || shown < widget.itemCount)) {
+            _onPageChanged(shown);
+          }
+        }
         _resetSettledPages();
         if (_wheelSettling) setState(() => _wheelSettling = false);
       default:
@@ -1572,15 +1684,17 @@ class _ViewfinderState extends State<Viewfinder> {
         _overscrollAccum = 0;
         _overscrollDismissed = false;
       case final OverscrollNotification o:
-        _overscrollAccum += o.overscroll.abs();
+        // Signed: a pager of one page overscrolls both ways, and moving
+        // back takes the pull back.
+        _overscrollAccum += o.overscroll;
       case final ScrollUpdateNotification u:
         final over = _overscrollOf(u.metrics);
-        if (over > _overscrollAccum) _overscrollAccum = over;
+        if (over > _overscrollAccum.abs()) _overscrollAccum = over;
       default:
         break;
     }
     if (!_overscrollDismissed &&
-        _overscrollAccum >= _kOverscrollDismissExtent) {
+        _overscrollAccum.abs() >= _kOverscrollDismissExtent) {
       _overscrollDismissed = true;
       unawaited(_dismiss());
     }
@@ -1734,6 +1848,17 @@ class _ViewfinderState extends State<Viewfinder> {
         currentImage != null && !currentImage.canSwipe(widget.pagerAxis);
     final currentZoomed = currentImage?.scaleState == .zoomed;
 
+    var physics = widget.scrollPhysics ?? const PageScrollPhysics();
+    // A pager of one page has nothing to scroll, and would not take the
+    // pull that dismissOnOverscroll waits for. Not while the photo
+    // overflows: a trackpad's pan passes the pan gate, and would close
+    // the gallery instead of moving the photo.
+    if (widget.dismissOnOverscroll &&
+        widget.itemCount == 1 &&
+        (currentImage?.contentFits ?? true)) {
+      physics = physics.applyTo(const AlwaysScrollableScrollPhysics());
+    }
+
     Widget pageView = PageView.builder(
       // A replaced controller is a new scroll position: rebuild the
       // pager rather than let it carry the old position's pixels over.
@@ -1749,14 +1874,7 @@ class _ViewfinderState extends State<Viewfinder> {
       restorationId: widget.restorationId,
       physics: swipeLocked || _wheelSettling
           ? const NeverScrollableScrollPhysics()
-          : widget.scrollPhysics ??
-                // A pager of one page has nothing to scroll, and would not
-                // take the pull that dismissOnOverscroll waits for.
-                (widget.dismissOnOverscroll
-                    ? const PageScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      )
-                    : const PageScrollPhysics()),
+          : physics,
       itemBuilder: (context, rawIndex) {
         final logical = _logicalFor(rawIndex);
         final imageController = _imageControllerFor(rawIndex);
@@ -1812,7 +1930,13 @@ class _ViewfinderState extends State<Viewfinder> {
 
     pageView = NotificationListener<ScrollNotification>(
       onNotification: _handlePagerNotification,
-      child: pageView,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) {
+          if (n.depth == 0) _adoptRestoredPage();
+          return false;
+        },
+        child: pageView,
+      ),
     );
 
     // Observation only (never registers with the signal resolver):
@@ -1829,6 +1953,7 @@ class _ViewfinderState extends State<Viewfinder> {
     pageView = Listener(onPointerSignal: _observeWheelSignal, child: pageView);
 
     Widget pager = ColoredBox(
+      key: _pagerKey,
       color: widget.backgroundColor,
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context)
@@ -1854,6 +1979,7 @@ class _ViewfinderState extends State<Viewfinder> {
       pager = ViewfinderDismissible(
         config: dismiss,
         confirm: _confirmDismiss,
+        isConfirming: () => _confirming,
         enabled: !swipeLocked,
         child: pager,
       );
@@ -1904,6 +2030,7 @@ class _ViewfinderState extends State<Viewfinder> {
       pager: pager,
       overlays: overlays,
       bar: barSlot,
+      onPagerLayout: _onPagerLayout,
     );
 
     // Above the pager, the overlays and the bar: everything the gallery
@@ -1938,6 +2065,7 @@ class _ViewfinderState extends State<Viewfinder> {
       body = ViewfinderDismissible(
         config: dismiss,
         confirm: _confirmDismiss,
+        isConfirming: () => _confirming,
         enabled: !swipeLocked,
         child: body,
       );
