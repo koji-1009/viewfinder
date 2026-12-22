@@ -20,7 +20,7 @@ Knobs on `Viewfinder` that control how pages flow.
 | `keepAlivePages`          | `false`                              | Keep off-screen pages' `State` alive (e.g. a `.child` page's video position). The pan/zoom transform still resets on page leave.                                                                                          |
 | `restorationId`           | —                                    | Forwarded to `PageView.restorationId`; the page position survives state restoration.                                                                                                                                      |
 | `immersiveSystemUi`       | `false`                              | Manage system status/navigation bars: follows chrome visibility with a `chromeController`, plain immersive otherwise; restores edge-to-edge on unmount.                                                                   |
-| `decodeSizeMultiplier`    | `null`                               | Decode every image-backed page at viewport size × N physical pixels instead of native resolution. See [Decode size and memory](images-and-memory.md#decode-size-and-memory).                                              |
+| `decodeSizeMultiplier`    | `null`                               | Decode every image-backed page at the gallery's size × N physical pixels instead of native resolution. See [Decode size and memory](images-and-memory.md#decode-size-and-memory).                                         |
 | `dismissOnOverscroll`     | `false`                              | Pulling ~100 px past the first/last page fires `dismiss.onDismiss` — the "swipe out of the gallery" gesture. Requires `dismiss`; incompatible with `loop`.                                                                |
 | `announcePageChanges`     | `true`                               | Announce page changes to screen readers. Localize via `pageAnnouncementBuilder`.                                                                                                                                          |
 
@@ -85,7 +85,7 @@ Viewfinder(
 )
 ```
 
-The default tile shows the item's `thumbImage` when it has one, and its `image` otherwise, so with a `thumbImage` the strip does not load the full photo. A `thumbImage` smaller than the tile looks soft there; to show the full photo instead, build a `.custom` tile around `ViewfinderThumbnailImage(image: photos[i])`.
+The default tile shows the item's `thumbImage` when it has one, and its `image` otherwise, so with a `thumbImage` the strip does not load the full photo. A `thumbImage` smaller than the tile looks soft there; to show the full photo instead, build a `.custom` tile around `ViewfinderThumbnailImage(image: photos[i])`. For a `.child` item the tile shows the child itself, laid out at the tile's size and without its gestures; give a child that needs a page's size, or that calls `Viewfinder.pageOf`, a `.custom` tile.
 
 The default tile is `ViewfinderThumbnailTile` (unselected opacity, selection border, clip) around `ViewfinderThumbnailImage` (decoded for the tile's size, cover fit). Build a `.custom` tile from them to keep the default look around other content:
 

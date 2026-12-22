@@ -4,7 +4,7 @@
 
 By default the library does **not** wrap your `ImageProvider` with `ResizeImage`. The provider you pass is the provider that decodes — at the source's native resolution. For a zoom-capable photo viewer that's usually what you want, because zoom past 1× immediately runs out of pixels otherwise.
 
-When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at viewport size × N (× the device pixel ratio) instead:
+When memory matters more than maximum zoom quality, set `decodeSizeMultiplier` on the gallery: every image-backed page (and its adjacent-page precache, with matching cache keys) decodes at the gallery's size × N (× the device pixel ratio) instead. An initial scale's factor above 1 multiplies it further:
 
 ```dart
 Viewfinder(
@@ -13,7 +13,7 @@ Viewfinder(
 )
 ```
 
-Upscaling is never forced (`ResizeImagePolicy.fit`), so small sources keep decoding at their native size. For full manual control — or for a standalone `ViewfinderImage` — wrap the provider yourself:
+The photo decodes at the largest size that fits in that target; a page at a `cover` scale, which overflows the viewport, decodes at the smallest size that covers it, and so takes more memory when the photo and the viewport differ in shape. Upscaling is never forced, so small sources keep decoding at their native size. For full manual control — or for a standalone `ViewfinderImage` — wrap the provider yourself:
 
 ```dart
 ViewfinderItem(
@@ -27,7 +27,7 @@ ViewfinderItem(
 )
 ```
 
-With `useLogicalSize: true`, `width` / `height` are logical pixels and the image's device pixel ratio turns them into the decode size, as `decodeSizeMultiplier` does; without it they are physical pixels.
+With `useLogicalSize: true`, `width` / `height` are logical pixels and the image's device pixel ratio turns them into the decode size, as `decodeSizeMultiplier` does; without it they are physical pixels. With `decodeSizeMultiplier` set, the gallery's size replaces an item's own `ResizeImage`.
 
 Other levers for very large galleries: `precacheAdjacent: 0` disables warm-up decodes entirely, and `allowImplicitScrolling: false` stops `PageView` from keeping neighbor pages built. The defaults (`1` / `true`) hold up to three decoded full-size neighbors alive around the current page — multiply that by your source resolution to estimate peak decode memory.
 

@@ -10,21 +10,28 @@ import 'package:flutter/widgets.dart';
 ///
 /// A standalone viewer (no scope) yields nothing — there is no pager
 /// to hand anything to.
+///
+/// [isCurrent] tells them whether their page is the gallery's current
+/// one, so that a photo that failed as a neighbour loads again.
 class PagerScope extends InheritedWidget {
   const PagerScope({
     super.key,
     required this.axis,
     required this.wheelPaging,
+    required this.isCurrent,
     required super.child,
   });
 
   final Axis axis;
   final bool wheelPaging;
+  final bool isCurrent;
 
   static PagerScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PagerScope>();
 
   @override
   bool updateShouldNotify(PagerScope oldWidget) =>
-      axis != oldWidget.axis || wheelPaging != oldWidget.wheelPaging;
+      axis != oldWidget.axis ||
+      wheelPaging != oldWidget.wheelPaging ||
+      isCurrent != oldWidget.isCurrent;
 }

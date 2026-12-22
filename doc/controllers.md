@@ -19,6 +19,7 @@ controller.resetCurrentImage();   // returns true if a zoom was reset
 final controller = ViewfinderImageController();
 
 // Zoom. Scales are relative to the initial scale (1.0 = as first shown).
+// What is under the focal point (default: the centre) stays there.
 controller.animateToScale(3.0);
 controller.animateToScale(2.0, focal: tapPosition);
 controller.jumpToScale(2.0);          // instant — for slider-style control

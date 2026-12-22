@@ -1623,7 +1623,7 @@ void main() {
       final widget = tester.widget<Image>(find.byType(Image));
       final provider = widget.image as CoverResizeImage;
       expect(provider.imageProvider, image);
-      expect(provider.size, 50);
+      expect((provider.width, provider.height), (50, 50));
       expect(widget.fit, BoxFit.cover);
       expect(widget.gaplessPlayback, isTrue);
     });
@@ -1671,7 +1671,7 @@ void main() {
       );
       final provider =
           tester.widget<Image>(find.byType(Image)).image as CoverResizeImage;
-      expect(provider.size, 0);
+      expect((provider.width, provider.height), (0, 0));
     });
 
     testWidgets('ViewfinderThumbnailImage decodes the photo inside a '
@@ -1787,6 +1787,23 @@ void main() {
       expect((odd.width, odd.height), (61, 40));
     });
 
+    test('covers a box that is not square', () {
+      (int?, int?) target(int width, int height) {
+        final size = CoverResizeImage.targetSize(
+          width,
+          height,
+          width: 800,
+          height: 1600,
+        );
+        return (size.width, size.height);
+      }
+
+      expect(target(4000, 3000), (2134, 1600));
+      expect(target(3000, 4000), (1200, 1600));
+      expect(target(2000, 8000), (800, 3200));
+      expect(target(4000, 1600), (null, null));
+    });
+
     testWidgets("takes its size in logical pixels, at the configuration's "
         'device pixel ratio', (tester) async {
       final target = await targetSizeOf(tester, 20, devicePixelRatio: 2);
@@ -1890,7 +1907,10 @@ void main() {
     test('toString names the provider and the size', () {
       expect(
         CoverResizeImage(memoryImage('a'), size: 10).toString(),
-        allOf(startsWith('CoverResizeImage('), endsWith('size: 10.0)')),
+        allOf(
+          startsWith('CoverResizeImage('),
+          endsWith('width: 10.0, height: 10.0)'),
+        ),
       );
     });
 
